@@ -251,3 +251,93 @@ fn claims_expire_finish_and_can_be_retried() {
     );
     assert!(reader.job("describe", "missing").unwrap().is_none());
 }
+
+#[test]
+fn only_the_owner_reports_progress_and_reporting_keeps_the_claim() {
+    let scratch = TestDir::new("job-progress");
+    let dir = scratch.graph_dir();
+    let mut writer = Writer::open(&dir).unwrap();
+    let reader = Reader::open(&dir).unwrap();
+    writer.claim_job("map", "run-1", "a", LEASE, NOW).unwrap();
+
+    assert!(matches!(
+        writer.report_job("map", "run-1", "b", "pass 1", NOW + 1),
+        Err(Error::JobNotOwned { .. })
+    ));
+    writer
+        .report_job(
+            "map",
+            "run-1",
+            "a",
+            "pass 2: 3 of 12 systems mapped",
+            NOW + LEASE - 1,
+        )
+        .unwrap();
+    assert_eq!(
+        writer
+            .claim_job("map", "run-1", "b", LEASE, NOW + LEASE + 1)
+            .unwrap(),
+        Claim::HeldBy {
+            owner: "a".to_string()
+        },
+        "the heartbeat renewed the lease"
+    );
+    let job = reader.latest_job("map").unwrap().unwrap();
+    assert_eq!(
+        job.detail.as_deref(),
+        Some("pass 2: 3 of 12 systems mapped")
+    );
+}
+
+#[test]
+fn a_run_taken_over_after_its_lease_can_no_longer_report() {
+    let scratch = TestDir::new("job-takeover");
+    let dir = scratch.graph_dir();
+    let mut writer = Writer::open(&dir).unwrap();
+    writer.claim_job("map", "run-1", "a", LEASE, NOW).unwrap();
+    assert_eq!(
+        writer
+            .claim_job("map", "run-1", "b", LEASE, NOW + LEASE)
+            .unwrap(),
+        Claim::Acquired
+    );
+    assert!(matches!(
+        writer.report_job("map", "run-1", "a", "still here", NOW + LEASE + 1),
+        Err(Error::JobNotOwned { .. })
+    ));
+}
+
+#[test]
+fn the_latest_job_is_the_last_one_created_and_a_retry_keeps_its_place() {
+    let scratch = TestDir::new("job-latest");
+    let dir = scratch.graph_dir();
+    let mut writer = Writer::open(&dir).unwrap();
+    let reader = Reader::open(&dir).unwrap();
+    assert!(reader.latest_job("map").unwrap().is_none());
+
+    writer.claim_job("map", "run-1", "a", LEASE, NOW).unwrap();
+    writer
+        .finish_job("map", "run-1", "a", &JobOutcome::Done, NOW + 1)
+        .unwrap();
+    writer
+        .claim_job("map", "run-2", "a", LEASE, NOW + 2)
+        .unwrap();
+    writer
+        .finish_job(
+            "map",
+            "run-2",
+            "a",
+            &JobOutcome::Failed("budget".into()),
+            NOW + 3,
+        )
+        .unwrap();
+    writer
+        .claim_job("index", "other", "a", LEASE, NOW + 4)
+        .unwrap();
+    writer
+        .claim_job("map", "run-2", "b", LEASE, NOW + 5)
+        .unwrap();
+
+    let latest = reader.latest_job("map").unwrap().unwrap();
+    assert_eq!((latest.key.as_str(), latest.owner.as_str()), ("run-2", "b"));
+}

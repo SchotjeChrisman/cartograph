@@ -1,6 +1,6 @@
 //! Components and their descriptions: written by cluster and describe, read by everyone.
 
-use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
@@ -61,18 +61,7 @@ impl Writer {
         transaction.execute("DELETE FROM components", [])?;
         transaction.execute("UPDATE files SET component_id = NULL", [])?;
         for component in components {
-            transaction.execute(
-                "INSERT INTO components (id, parent_id, level, name, member_hash, stale)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    component.id.0,
-                    component.parent.map(|parent| parent.0),
-                    component.level,
-                    component.name,
-                    component.member_hash.as_bytes().as_slice(),
-                    component.stale
-                ],
-            )?;
+            insert_component(&transaction, component)?;
         }
         for (path, component) in file_components {
             transaction.execute(
@@ -89,30 +78,50 @@ impl Writer {
 
     /// Stores or replaces a component's description.
     pub fn put_description(&mut self, description: &Description) -> Result<()> {
-        if description
-            .tags
-            .iter()
-            .any(|tag| tag.contains(TAG_SEPARATOR))
-        {
-            return Err(Error::InvalidFact("a tag contains a newline".to_string()));
-        }
-        self.connection.execute(
-            "INSERT INTO descriptions (component_id, component_hash, name, summary, tags, written_at)
+        upsert_description(&self.connection, description)
+    }
+}
+
+pub(crate) fn insert_component(connection: &Connection, component: &Component) -> Result<()> {
+    connection.execute(
+        "INSERT INTO components (id, parent_id, level, name, member_hash, stale)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            component.id.0,
+            component.parent.map(|parent| parent.0),
+            component.level,
+            component.name,
+            component.member_hash.as_bytes().as_slice(),
+            component.stale
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn upsert_description(connection: &Connection, description: &Description) -> Result<()> {
+    if description
+        .tags
+        .iter()
+        .any(|tag| tag.contains(TAG_SEPARATOR))
+    {
+        return Err(Error::InvalidFact("a tag contains a newline".to_string()));
+    }
+    connection.execute(
+        "INSERT INTO descriptions (component_id, component_hash, name, summary, tags, written_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (component_id) DO UPDATE SET component_hash = excluded.component_hash,
              name = excluded.name, summary = excluded.summary, tags = excluded.tags,
              written_at = excluded.written_at",
-            params![
-                description.component.0,
-                description.component_hash.as_bytes().as_slice(),
-                description.name,
-                description.summary,
-                description.tags.join(&TAG_SEPARATOR.to_string()),
-                description.written_at
-            ],
-        )?;
-        Ok(())
-    }
+        params![
+            description.component.0,
+            description.component_hash.as_bytes().as_slice(),
+            description.name,
+            description.summary,
+            description.tags.join(&TAG_SEPARATOR.to_string()),
+            description.written_at
+        ],
+    )?;
+    Ok(())
 }
 
 impl Reader {

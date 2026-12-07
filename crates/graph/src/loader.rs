@@ -445,7 +445,10 @@ fn drop_if_orphaned_global(transaction: &Transaction, id: i64) -> Result<()> {
     Ok(())
 }
 
-fn mark_component_and_ancestors_stale(transaction: &Transaction, component: i64) -> Result<()> {
+pub(crate) fn mark_component_and_ancestors_stale(
+    transaction: &Transaction,
+    component: i64,
+) -> Result<()> {
     transaction
         .prepare_cached(
             "WITH RECURSIVE chain(id) AS (

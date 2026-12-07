@@ -26,6 +26,14 @@ pub struct FileRow {
     pub component: Option<ComponentId>,
 }
 
+impl FileRow {
+    /// Whether the file belongs on the map: parsed source the project wrote itself. Unparsed
+    /// files carry no code to describe, and vendored or generated code is not the project's own.
+    pub fn is_mapped(&self) -> bool {
+        self.status == FileStatus::Parsed && !self.tags.vendored && !self.tags.generated
+    }
+}
+
 /// How many non-containment edges run from one file to another; the input to clustering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileLink {

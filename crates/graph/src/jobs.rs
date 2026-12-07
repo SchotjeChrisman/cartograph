@@ -1,7 +1,7 @@
 //! Job claims: many processes ask for the same work, one gets it. This stops thirty agents from
 //! all re-indexing the same stale files or describing the same component.
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::error::{Error, Result};
 use crate::kinds::JobState;
@@ -108,13 +108,64 @@ impl Writer {
                 JobState::Claimed.code()
             ],
         )?;
-        if changed == 0 {
-            return Err(Error::JobNotOwned {
-                kind: kind.to_string(),
-                key: key.to_string(),
-            });
+        require_changed(changed, kind, key)
+    }
+
+    /// Records progress on a claimed job and renews its lease, so a long run is not taken over
+    /// while it is alive. Fails with [`Error::JobNotOwned`] once another owner has taken it.
+    pub fn report_job(
+        &mut self,
+        kind: &str,
+        key: &str,
+        owner: &str,
+        detail: &str,
+        now: UnixSeconds,
+    ) -> Result<()> {
+        let changed = self.connection.execute(
+            "UPDATE jobs SET detail = ?1, claimed_at = ?2
+             WHERE kind = ?3 AND key = ?4 AND owner = ?5 AND state = ?6",
+            params![detail, now, kind, key, owner, JobState::Claimed.code()],
+        )?;
+        require_changed(changed, kind, key)
+    }
+}
+
+/// A claimed job named by its owner, for writes that are only valid while the claim holds.
+#[derive(Debug, Clone, Copy)]
+pub struct JobRef<'a> {
+    pub kind: &'a str,
+    pub key: &'a str,
+    pub owner: &'a str,
+}
+
+impl JobRef<'_> {
+    /// Fails with [`Error::JobNotOwned`] unless the owner still holds the claim.
+    pub(crate) fn require_claimed(&self, transaction: &Transaction) -> Result<()> {
+        let held: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM jobs WHERE kind = ?1 AND key = ?2 AND owner = ?3 AND state = ?4",
+                params![self.kind, self.key, self.owner, JobState::Claimed.code()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match held {
+            Some(_) => Ok(()),
+            None => Err(not_owned(self.kind, self.key)),
         }
-        Ok(())
+    }
+}
+
+fn require_changed(changed: usize, kind: &str, key: &str) -> Result<()> {
+    if changed == 0 {
+        return Err(not_owned(kind, key));
+    }
+    Ok(())
+}
+
+fn not_owned(kind: &str, key: &str) -> Error {
+    Error::JobNotOwned {
+        kind: kind.to_string(),
+        key: key.to_string(),
     }
 }
 
@@ -150,6 +201,22 @@ impl Reader {
             })
         })
         .transpose()
+    }
+
+    /// The most recently created job of `kind`; a retried key keeps its place.
+    pub fn latest_job(&self, kind: &str) -> Result<Option<Job>> {
+        let key: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT key FROM jobs WHERE kind = ?1 ORDER BY id DESC LIMIT 1",
+                [kind],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match key {
+            Some(key) => self.job(kind, &key),
+            None => Ok(None),
+        }
     }
 }
 
