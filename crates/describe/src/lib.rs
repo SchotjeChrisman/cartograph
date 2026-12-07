@@ -6,6 +6,7 @@
 mod backend;
 mod error;
 mod fake;
+mod map;
 mod output;
 mod overrides;
 mod prompt;
@@ -15,7 +16,10 @@ mod source;
 pub use backend::{Backend, BackendError, ProcessBackend};
 pub use error::{Error, Result};
 pub use fake::FakeBackend;
-pub use output::{Generated, OutputError, parse_reply};
+pub use map::{
+    ExistingSystem, PartPlan, ReplyError, SystemMap, SystemPlan, validate_parts, validate_systems,
+};
+pub use output::{Generated, OutputError, parse_json, parse_reply};
 pub use overrides::{Override, Overrides, OverridesError};
 pub use prompt::{
     ChildSummary, ComponentLink, ComponentSlice, DEFAULT_TOKEN_CAP, SymbolLine, build_prompt,

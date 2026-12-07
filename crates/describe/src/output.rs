@@ -3,6 +3,7 @@
 use std::fmt;
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 const MAX_NAME_CHARS: usize = 60;
 const MAX_PARAGRAPH_CHARS: usize = 1200;
@@ -30,7 +31,7 @@ impl fmt::Display for OutputError {
         match self {
             OutputError::NoJson => write!(formatter, "the model reply holds no JSON object"),
             OutputError::NotADescription(message) => {
-                write!(formatter, "the model reply is not a description: {message}")
+                write!(formatter, "the model reply has the wrong shape: {message}")
             }
             OutputError::Invalid(message) => write!(formatter, "invalid description: {message}"),
         }
@@ -42,37 +43,47 @@ impl std::error::Error for OutputError {}
 /// Parses a reply, tolerating prose or a code fence around the object, which models add even
 /// when told not to.
 pub fn parse_reply(reply: &str) -> Result<Generated, OutputError> {
+    let generated: Generated = parse_json(reply)?;
+    Ok(Generated {
+        name: checked_name(&generated.name)?,
+        paragraph: checked_paragraph("paragraph", &generated.paragraph)?,
+        tags: checked_tags(&generated.tags)?,
+    })
+}
+
+/// The outermost `{ ... }` object of a reply as `T`, tolerating prose or a code fence around it.
+pub fn parse_json<T: DeserializeOwned>(reply: &str) -> Result<T, OutputError> {
     let start = reply.find('{').ok_or(OutputError::NoJson)?;
     let end = reply.rfind('}').ok_or(OutputError::NoJson)?;
     if end < start {
         return Err(OutputError::NoJson);
     }
-    let generated: Generated = serde_json::from_str(&reply[start..=end])
-        .map_err(|error| OutputError::NotADescription(error.to_string()))?;
-    validate(generated)
+    serde_json::from_str(&reply[start..=end])
+        .map_err(|error| OutputError::NotADescription(error.to_string()))
 }
 
-fn validate(generated: Generated) -> Result<Generated, OutputError> {
-    let name = single_line("name", &generated.name, MAX_NAME_CHARS)?;
-    let paragraph = generated.paragraph.trim().to_string();
+pub(crate) fn checked_name(name: &str) -> Result<String, OutputError> {
+    single_line("name", name, MAX_NAME_CHARS)
+}
+
+/// A trimmed paragraph of 1 to 1200 characters; `what` names the field in the error.
+pub(crate) fn checked_paragraph(what: &str, paragraph: &str) -> Result<String, OutputError> {
+    let paragraph = paragraph.trim();
     if paragraph.is_empty() || paragraph.chars().count() > MAX_PARAGRAPH_CHARS {
         return Err(OutputError::Invalid(format!(
-            "paragraph must be 1 to {MAX_PARAGRAPH_CHARS} characters"
+            "{what} must be 1 to {MAX_PARAGRAPH_CHARS} characters"
         )));
     }
-    if generated.tags.is_empty() || generated.tags.len() > MAX_TAGS {
+    Ok(paragraph.to_string())
+}
+
+pub(crate) fn checked_tags(tags: &[String]) -> Result<Vec<String>, OutputError> {
+    if tags.is_empty() || tags.len() > MAX_TAGS {
         return Err(OutputError::Invalid(format!("give 1 to {MAX_TAGS} tags")));
     }
-    let tags = generated
-        .tags
-        .iter()
+    tags.iter()
         .map(|tag| single_line("tag", tag, MAX_TAG_CHARS))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Generated {
-        name,
-        paragraph,
-        tags,
-    })
+        .collect()
 }
 
 fn single_line(what: &str, text: &str, max_chars: usize) -> Result<String, OutputError> {
