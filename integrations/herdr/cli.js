@@ -1,7 +1,7 @@
 // Runs cartograph (and the one shell script that finds its graph) for a folder. The only module
 // that starts processes; what the output means is model.js's job.
 import { exec } from "herdr";
-import { COVERAGE_ARGS, exploreArgs, overviewArgs, parseLocation, runResult, startFailure, stepOutcome } from "./model.js";
+import { COVERAGE_ARGS, MAP_STATUS_ARGS, exploreArgs, overviewArgs, parseLocation, runResult, startFailure, stepOutcome } from "./model.js";
 
 // A query re-indexes up to 100 changed files inline before answering, which can take a while.
 const QUERY_TIMEOUT_MS = 120 * 1000;
@@ -79,6 +79,9 @@ export const explore = (target, shortId) => cartograph(target, exploreArgs(short
 /** @param {Target} target */
 export const coverage = (target) => cartograph(target, COVERAGE_ARGS);
 
+/** @param {Target} target */
+export const mapStatus = (target) => cartograph(target, MAP_STATUS_ARGS);
+
 /** The graph root above the folder and when its database was last written; null without one.
  *  @param {Target} target */
 export async function locateGraph(target) {
@@ -88,12 +91,12 @@ export async function locateGraph(target) {
 
 /** One step of a run command (model.js runSteps), whose output is a message for the person, not JSON.
  *  Failing to start counts as a failed step, with the reason as its text.
- *  @param {Target} target @param {{ args: string[], timeoutMs: number }} step */
+ *  @param {Target} target @param {{ args: string[], timeoutMs: number, doneText?: string }} step */
 export async function runStep(target, step) {
   try {
     const [program, programArgs] = commandLine(target, step.args);
     const result = await exec(program, programArgs, { cwd: target.folder, on: target.on, timeout: step.timeoutMs });
-    return stepOutcome(result);
+    return stepOutcome(result, step.doneText);
   } catch (error) {
     return { isFailure: true, text: startFailure(target.executable, error).detail };
   }

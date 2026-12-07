@@ -90,7 +90,7 @@ export function stateMessage(t, level, folder) {
   if (level.isEmpty && level.isIndexing) return message(t, "Indexing in progress…", ["The first index is still running; refresh when it is done."]);
   if (level.isEmpty) return message(t, "The graph is empty", ["Run the index in the project's root:"], `cd ${folder} && cartograph index`);
   if (!level.parent && level.children.length === 0) {
-    return message(t, "No components yet", ["The code is indexed but not grouped. Run:"], "cartograph cluster && cartograph describe");
+    return message(t, "Not mapped yet", ["The code is indexed but not mapped. Press Map, or run:"], "cartograph describe");
   }
   return null;
 }
@@ -136,7 +136,7 @@ export function componentDetail(t, node, level) {
       .child(div().flex_1().min_w(0).font_semibold().text_size(13).text_color(node.isStale ? t.muted : t.foreground).child(node.name))
       .when(node.isStale, (el) => el.child(staleMark(t))))
     .child(div().text_size(12).text_color(node.summary ? t.muted : t.dim).whitespace_normal()
-      .child(node.summary ?? "No description yet: run `cartograph describe`."))
+      .child(node.summary ?? "No description yet: press Map."))
     .when(node.tags.length > 0, (el) => el.child(div().text_size(11).text_color(t.dim).child(node.tags.join(" · "))))
     .child(heading(t, "Key symbols"))
     .children(level?.status === "ready"

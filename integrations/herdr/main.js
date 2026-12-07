@@ -14,10 +14,10 @@ function chooseFlavour(given) {
 }
 
 export default class Cartograph extends View {
-  init(_props, _cx) {
+  init(_props, cx) {
     const given = props() ?? {};
     this.flavour = chooseFlavour(given);
-    this.flavour.init(given);
+    this.flavour.init(given, cx);
   }
 
   render(cx) {

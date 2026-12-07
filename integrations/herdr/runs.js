@@ -21,9 +21,9 @@ export class Runs {
 
   /** Runs the command's steps in order and stops at the first that fails. Call from a click handler.
    *  @param {import("./cli.js").Target} target */
-  start(key, target, commandId, componentId, cx) {
+  start(key, target, commandId, cx) {
     if (this.isRunning(key)) return;
-    const steps = runSteps(commandId, componentId);
+    const steps = runSteps(commandId);
     // Marked running before the spawn so a second click in the same frame is turned away.
     this.states.set(key, { stepLabel: steps[0].label, outcome: null });
     cx.spawn(async (cx) => {

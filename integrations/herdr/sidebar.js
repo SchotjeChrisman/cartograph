@@ -2,17 +2,19 @@
 // details under it.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, focused, panes, run, spaces, theme } from "herdr";
+import { agents, focused, panes, run, spaces, theme, window } from "herdr";
 import { executable } from "./cli.js";
 import { GraphSource } from "./source.js";
 import { Runs } from "./runs.js";
-import { chooseAgent, firstSentence, folderName, footerText, runFolder } from "./model.js";
+import { chooseAgent, firstSentence, folderName, footerText, mapButton, runFolder } from "./model.js";
 import { button, componentDetail, divider, emptyNote, notesBanner, refreshButton, runStatus, scroller, sectionLabel, staleMark, stateMessage } from "./parts.js";
 
 const MOD_NAME = "cartograph";
 const INDENT = 14;
 const ROW_PADDING = 12;
 const DETAIL_HEIGHT = 300;
+// How often a live map run's progress is read.
+const MAP_POLL_MS = 2000;
 
 // Where the person is working: the focused pane's live folder, else the shown space's.
 function location() {
@@ -27,11 +29,35 @@ function location() {
 }
 
 export class Sidebar {
-  init(props) {
+  init(props, cx) {
     this.executable = executable(props);
     /** @type {Map<string, { source: GraphSource, expanded: Set<number>, selected: any }>} */
     this.places = new Map();
     this.runs = new Runs(() => this.places.forEach((place) => place.source.clear()));
+    cx.timer.every(MAP_POLL_MS, (cx) => this.pollMaps(cx));
+  }
+
+  // Each tick costs nothing unless a place has a live or just-started run and the window is shown;
+  // a hidden window catches up on the first tick after it is shown again.
+  pollMaps(cx) {
+    if (window()?.visible === false) return;
+    for (const place of this.places.values()) {
+      if (place.source.shouldPollMap(Date.now())) this.loadMap(place, cx);
+    }
+  }
+
+  loadMap(place, cx) {
+    cx.spawn(async (cx) => {
+      const hasFinished = await place.source.loadMap(Date.now());
+      if (hasFinished) place.source.clear();
+      cx.notify();
+    });
+  }
+
+  pressMap(place, where, cx) {
+    place.source.pressMap(Date.now());
+    const { key, target } = this.runTarget(place, where);
+    this.runs.start(key, target, "map", cx);
   }
 
   place(where) {
@@ -133,17 +159,32 @@ export class Sidebar {
     return { key: JSON.stringify([where.on, folder]), target: { folder, on: where.on, executable: this.executable } };
   }
 
-  runButton(t, place, where, id, label, commandId, componentId = null) {
+  runButton(t, place, where, id, label, commandId) {
     const { key, target } = this.runTarget(place, where);
     const isBusy = this.runs.isRunning(key) || place.source.info?.status !== "ready";
-    return button(t, id, label, (_event, cx) => this.runs.start(key, target, commandId, componentId, cx), { isDisabled: isBusy });
+    return button(t, id, label, (_event, cx) => this.runs.start(key, target, commandId, cx), { isDisabled: isBusy });
+  }
+
+  mapControl(t, place, where) {
+    const { key } = this.runTarget(place, where);
+    const map = mapButton(place.source.map, place.source.isMapStarting());
+    const isBusy = map.isDisabled || this.runs.isRunning(key) || place.source.info?.status !== "ready";
+    return button(t, "run-map", map.label, (_event, cx) => this.pressMap(place, where, cx), { isPrimary: true, isDisabled: isBusy });
   }
 
   runControls(t, place, where) {
-    return h_flex().flex_none().flex_wrap().gap(6).px(12).pb(8)
-      .child(this.runButton(t, place, where, "run-update", "Update graph", "update"))
-      .child(this.runButton(t, place, where, "run-describe", "Describe", "describe"))
-      .child(this.runButton(t, place, where, "run-install", "Install for agents", "install"));
+    const hint = mapButton(place.source.map, place.source.isMapStarting()).hint;
+    return v_flex().flex_none().px(12).pb(8).gap(6)
+      .child(h_flex().flex_wrap().gap(6)
+        .child(this.mapControl(t, place, where))
+        .child(this.runButton(t, place, where, "run-update", "Update graph", "update"))
+        .child(this.runButton(t, place, where, "run-install", "Install for agents", "install")))
+      .when(Boolean(hint), (el) => el.child(div().text_size(11).text_color(t.dim).whitespace_normal().child(hint)));
+  }
+
+  ensureMap(place, cx) {
+    if (place.source.map) return;
+    this.loadMap(place, cx);
   }
 
   header(t, place, where, repo) {
@@ -181,6 +222,7 @@ export class Sidebar {
     if (!where.folder) return shell.child(this.header(t, null, where, "")).child(emptyNote(t, "Focus a space or an agent to see its map."));
     const place = this.place(where);
     this.ensureInfo(place.source, cx);
+    this.ensureMap(place, cx);
     const top = place.source.level(null);
     this.ensureLevel(place.source, null, cx);
     const repo = place.source.info?.repo ?? folderName(where.folder);
@@ -196,8 +238,7 @@ export class Sidebar {
         this.ensureLevel(place.source, selected.id, cx);
         return el.child(v_flex().flex_none().h(DETAIL_HEIGHT).border_t(1).border_color(t.border)
           .child(scroller("detail", v_flex().p(12).gap(10)
-            .child(componentDetail(t, selected, place.source.level(selected.id)))
-            .child(h_flex().child(this.runButton(t, place, where, "run-describe-this", "Describe this", "describeComponent", selected.id))))));
+            .child(componentDetail(t, selected, place.source.level(selected.id))))));
       })
       .child(this.footer(t, place, where, repo));
   }

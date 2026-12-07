@@ -1,7 +1,8 @@
 // One folder's graph as the views see it: each level, link list and footer fetched once and kept
-// until refresh. Views read synchronously in render and ask for loads from cx.spawn.
+// until refresh, and the map status, asked for again while a run is live. Views read
+// synchronously in render and ask for loads from cx.spawn.
 import * as cli from "./cli.js";
-import { fileCount, LINK_SYMBOL_COUNT, overviewLevel, strongestLinks } from "./model.js";
+import { fileCount, LINK_SYMBOL_COUNT, overviewLevel, parseMapStatus, shouldPollMap, strongestLinks } from "./model.js";
 
 const LOADING = { status: "loading" };
 const TOP_LEVEL = "top";
@@ -12,6 +13,10 @@ export class GraphSource {
   /** @param {import("./cli.js").Target} target */
   constructor(target) {
     this.target = target;
+    /** When Map was pressed (ms), until its run shows up; survives a refresh. */
+    this.mapPressedAt = null;
+    /** The latest run's finish time seen, so a run that ends between two polls still counts. */
+    this.lastMapFinish = undefined;
     this.clear();
   }
 
@@ -21,6 +26,36 @@ export class GraphSource {
     this.loads = new Map();
     this.links = new Map();
     this.info = null;
+    this.map = null;
+    this.isMapLoading = false;
+  }
+
+  pressMap(nowMs) {
+    this.mapPressedAt = nowMs;
+  }
+
+  isMapStarting() {
+    return this.mapPressedAt !== null;
+  }
+
+  shouldPollMap(nowMs) {
+    return shouldPollMap(this.map, this.mapPressedAt, nowMs);
+  }
+
+  /** Reads the map status; resolves true when a run finished since the last read, so the tree
+   *  should be reloaded. */
+  async loadMap(nowMs) {
+    if (this.isMapLoading) return false;
+    this.isMapLoading = true;
+    this.map ??= { status: "loading" };
+    const map = parseMapStatus(await cli.mapStatus(this.target));
+    this.isMapLoading = false;
+    this.map = map;
+    if (!shouldPollMap(map, this.mapPressedAt, nowMs)) this.mapPressedAt = null;
+    if (map.status !== "ready") return false;
+    const hasFinished = this.lastMapFinish !== undefined && map.finishedAt !== this.lastMapFinish;
+    this.lastMapFinish = map.finishedAt;
+    return hasFinished;
   }
 
   /** The level below a component (null: the top), or undefined before it is asked for. */

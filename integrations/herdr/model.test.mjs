@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   age, askPrompt, chooseAgent, componentNode, fileCount, firstSentence, footerText, overviewArgs,
   overviewCommand, overviewLevel, parseLocation, runFolder, runRefreshesTree, runResult, runSteps, startFailure, stepOutcome, strongestLinks,
+  MAP_CURRENT_GRACE_MS, MAP_START_TIMEOUT_MS, MAP_STATUS_ARGS, mapButton, parseMapStatus, shouldPollMap,
 } from "./model.js";
 
 const componentView = ({ id, stale = false, description = null, descriptionStale = false }) => ({
@@ -88,13 +89,45 @@ test("the prompt names the component and the command, on one line", () => {
   assert.equal(prompt.includes("\n"), false);
 });
 
-test("update graph indexes then clusters; describe uses the CLI defaults unless one component is named", () => {
-  assert.deepEqual(runSteps("update").map((step) => [step.label, step.args]), [["Indexing…", ["index"]], ["Clustering…", ["cluster"]]]);
-  assert.deepEqual(runSteps("describe").map((step) => step.args), [["describe"]]);
-  assert.deepEqual(runSteps("describeComponent", 7).map((step) => step.args), [["describe", "--component", "7"]]);
+test("update graph only indexes; map starts a detached run; install installs", () => {
+  assert.deepEqual(runSteps("update").map((step) => [step.label, step.args]), [["Indexing…", ["index"]]]);
+  assert.deepEqual(runSteps("map").map((step) => step.args), [["describe", "--background"]]);
   assert.deepEqual(runSteps("install").map((step) => step.args), [["install"]]);
-  assert.equal(runSteps("describe")[0].timeoutMs, 600000);
-  assert.deepEqual([runRefreshesTree("update"), runRefreshesTree("describeComponent"), runRefreshesTree("install")], [true, true, false]);
+  assert.deepEqual([runRefreshesTree("update"), runRefreshesTree("map"), runRefreshesTree("install")], [true, false, false]);
+  assert.deepEqual(MAP_STATUS_ARGS, ["--json", "describe", "--status"]);
+});
+
+const mapStatus = (fields = {}, job = null) => ({ status: "ready", output: { mapped: true, systems: 3, stale_systems: 0, unplaced_files: 0, job, ...fields } });
+const mapJob = (fields) => ({ state: "claimed", running: false, detail: null, owner: "cli-1", claimed_at: 0, finished_at: null, ...fields });
+
+test("the map status reads describe --status and passes failures through", () => {
+  const map = parseMapStatus(mapStatus({ stale_systems: 1 }, mapJob({ state: "failed", detail: "pass 1: no reply", claimed_at: 5, finished_at: 9 })));
+  assert.deepEqual(map, { status: "ready", isMapped: true, systems: 3, staleSystems: 1, unplacedFiles: 0, isRunning: false, hasFailed: true, detail: "pass 1: no reply", claimedAt: 5, finishedAt: 9 });
+  assert.equal(parseMapStatus({ status: "no-graph", detail: "d" }).status, "no-graph");
+});
+
+test("the Map button says what is mapped and shows progress while a run is live", () => {
+  assert.deepEqual(mapButton(parseMapStatus(mapStatus({ mapped: false, systems: 0, unplaced_files: 4 }))), { label: "Map", isDisabled: false, hint: "Not mapped yet · 4 files not on the map" });
+  assert.deepEqual(mapButton(parseMapStatus(mapStatus({ stale_systems: 2 }))), { label: "Map", isDisabled: false, hint: "3 systems mapped · 2 stale" });
+  const running = parseMapStatus(mapStatus({}, mapJob({ running: true, detail: "pass 2: 1 of 3 systems mapped" })));
+  assert.deepEqual(mapButton(running), { label: "Mapping…", isDisabled: true, hint: "pass 2: 1 of 3 systems mapped" });
+  assert.equal(mapButton(parseMapStatus(mapStatus()), true).hint, "Starting…");
+  assert.equal(mapButton({ status: "loading" }).isDisabled, true);
+});
+
+test("the sidebar polls while a run is live, or after a press until its run shows up", () => {
+  const PRESSED = 1_000_000_000_000;
+  const live = parseMapStatus(mapStatus({}, mapJob({ running: true })));
+  assert.equal(shouldPollMap(live, null, PRESSED), true);
+  const stale = parseMapStatus(mapStatus({ stale_systems: 2 }, mapJob({ state: "done", claimed_at: PRESSED / 1000 - 600 })));
+  assert.equal(shouldPollMap(stale, null, PRESSED), false);
+  assert.equal(shouldPollMap(stale, PRESSED, PRESSED + 30_000), true);
+  assert.equal(shouldPollMap(stale, PRESSED, PRESSED + MAP_START_TIMEOUT_MS + 1), false);
+  const finished = parseMapStatus(mapStatus({}, mapJob({ state: "done", claimed_at: PRESSED / 1000 + 5 })));
+  assert.equal(shouldPollMap(finished, PRESSED, PRESSED + 30_000), false);
+  const current = parseMapStatus(mapStatus());
+  assert.equal(shouldPollMap(current, PRESSED, PRESSED + 2_000), true);
+  assert.equal(shouldPollMap(current, PRESSED, PRESSED + MAP_CURRENT_GRACE_MS + 1), false);
 });
 
 test("a run starts in the graph root, else the focused folder", () => {
@@ -105,6 +138,7 @@ test("a run starts in the graph root, else the focused folder", () => {
 test("a step shows its last output line, or all of stderr when it fails", () => {
   assert.deepEqual(stepOutcome({ code: 0, stdout: "scanning\nindexed 12 files\n", stderr: "" }), { isFailure: false, text: "indexed 12 files" });
   assert.deepEqual(stepOutcome({ code: 0, stdout: "", stderr: "" }), { isFailure: false, text: "Done." });
+  assert.equal(stepOutcome({ code: 0, stdout: "", stderr: "" }, "Mapping started.").text, "Mapping started.");
   assert.deepEqual(stepOutcome({ code: 1, stdout: "partial", stderr: "error: a\nerror: b\n" }), { isFailure: true, text: "error: a\nerror: b" });
   assert.equal(stepOutcome({ code: 2, stdout: "", stderr: "" }).text, "cartograph exited with code 2");
 });
