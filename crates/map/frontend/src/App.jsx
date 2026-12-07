@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { describe, fetchLevel, fetchNode } from "./api.js"
+import { useCallback, useEffect, useState } from "react"
+import { fetchLevel, fetchNode } from "./api.js"
 import { Breadcrumb } from "./Breadcrumb.jsx"
 import { Canvas } from "./Canvas.jsx"
 import { ErrorDialog } from "./ErrorDialog.jsx"
+import { MapBar } from "./MapBar.jsx"
 import { SearchBox } from "./SearchBox.jsx"
 import { SidePanel } from "./SidePanel.jsx"
 
@@ -13,10 +14,7 @@ export function App() {
   const [level, setLevel] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
   const [node, setNode] = useState(null)
-  const [describing, setDescribing] = useState(false)
   const [failure, setFailure] = useState(null)
-  // Components already offered a description this session, so a failed model call is not retried in a loop.
-  const attempted = useRef(new Set())
 
   const fail = useCallback((error) => setFailure(error.message), [])
 
@@ -25,35 +23,19 @@ export function App() {
     loadLevel()
   }, [loadLevel])
 
-  const writeDescription = useCallback(
-    (id) => {
-      setDescribing(true)
-      describe(id)
-        .then((result) => {
-          setNode(result.node)
-          return loadLevel()
-        })
-        .catch(fail)
-        .finally(() => setDescribing(false))
-    },
-    [fail, loadLevel],
-  )
-
   useEffect(() => {
     if (selectedId === null) {
       setNode(null)
       return
     }
-    fetchNode(selectedId)
-      .then((loaded) => {
-        setNode(loaded)
-        if (loaded.kind === "component" && loaded.summary === null && !attempted.current.has(selectedId)) {
-          attempted.current.add(selectedId)
-          writeDescription(selectedId)
-        }
-      })
-      .catch(fail)
-  }, [selectedId, writeDescription, fail])
+    fetchNode(selectedId).then(setNode).catch(fail)
+  }, [selectedId, fail])
+
+  // A finished run may have renamed, split or removed what is on screen.
+  const reload = useCallback(() => {
+    loadLevel()
+    if (selectedId !== null) fetchNode(selectedId).then(setNode).catch(() => setSelectedId(null))
+  }, [loadLevel, selectedId])
 
   const open = useCallback((box) => {
     setSelectedId(box.id)
@@ -72,19 +54,15 @@ export function App() {
       <header>
         <Breadcrumb crumbs={level?.breadcrumb ?? NO_BOXES} onGo={goTo} />
         <SearchBox onChoose={(hit) => goTo(hit.target)} />
+        <MapBar onMapped={reload} onError={fail} />
       </header>
       {stale && <p className="banner">{stale}</p>}
-      {level && level.boxes.length === 0 && <p className="empty">Nothing to show here. Run `cartograph index` and `cartograph cluster`.</p>}
+      {level && level.boxes.length === 0 && <p className="empty">Nothing to show here. Press Map to map the project.</p>}
       {level && level.hidden_boxes > 0 && (
         <p className="banner">{level.hidden_boxes} more boxes not drawn; search to find them.</p>
       )}
       <Canvas boxes={level?.boxes ?? NO_BOXES} arrows={level?.arrows ?? NO_BOXES} selectedId={selectedId} onOpen={open} />
-      <SidePanel
-        node={node}
-        describing={describing}
-        onClose={() => setSelectedId(null)}
-        onDescribe={() => writeDescription(selectedId)}
-      />
+      <SidePanel node={node} onClose={() => setSelectedId(null)} />
       <ErrorDialog message={failure} onClose={() => setFailure(null)} />
     </div>
   )

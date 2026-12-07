@@ -4,16 +4,15 @@ function age(seconds) {
   return new Date(seconds * 1000).toLocaleString()
 }
 
-function Status({ node, describing }) {
-  if (describing) return <p className="status">Writing a description…</p>
+function Status({ node }) {
   if (node.kind === "file") return null
-  if (node.summary === null) return <p className="status">No description yet.</p>
-  if (node.description_stale) return <p className="status warn">The code has changed since this was written.</p>
+  if (node.summary === null) return <p className="status">No description yet; press Map.</p>
+  if (node.description_stale) return <p className="status warn">The code has changed since this was written; press Map.</p>
   return null
 }
 
 /** Description, key symbols and the equivalent command for the selected node. */
-export function SidePanel({ node, describing, onClose, onDescribe }) {
+export function SidePanel({ node, onClose }) {
   return (
     <Drawer open={node !== null} onOpenChange={(open) => !open && onClose()} modal={false} side="end" closeOnOutsidePress={false}>
       <DrawerContent className="side-panel">
@@ -24,7 +23,7 @@ export function SidePanel({ node, describing, onClose, onDescribe }) {
               {node.kind === "file" ? "File" : `Level ${node.level}`}
               {node.stale ? " · out of date" : ""}
             </DrawerDescription>
-            <Status node={node} describing={describing} />
+            <Status node={node} />
             {node.summary && <p>{node.summary}</p>}
             {node.tags.length > 0 && (
               <ul className="tags">
@@ -34,11 +33,6 @@ export function SidePanel({ node, describing, onClose, onDescribe }) {
               </ul>
             )}
             {node.written_at && <p className="muted">Described {age(node.written_at)}</p>}
-            {node.kind === "component" && (
-              <button type="button" disabled={describing} onClick={onDescribe}>
-                {node.summary === null ? "Write description" : "Refresh description"}
-              </button>
-            )}
             {node.key_symbols.length > 0 && (
               <section>
                 <h3>Key symbols</h3>

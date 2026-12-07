@@ -35,6 +35,7 @@ header { display: flex; gap: 16px; align-items: center; justify-content: space-b
 [data-slot="combobox-item"][data-highlighted] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .hit-detail, .muted { color: var(--muted); font-size: 13px; }
 .canvas { flex: 1; min-height: 0; }
+.map-bar { display: flex; gap: 10px; align-items: center; }
 .banner, .empty { margin: 0; padding: 6px 16px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .side-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(380px, 100vw); overflow: auto; padding: 16px; background: var(--panel); border-left: 1px solid var(--box-border); z-index: 10; }
 .side-panel h3 { margin: 16px 0 4px; font-size: 14px; }

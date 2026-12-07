@@ -1,9 +1,9 @@
-//! A backend that never leaves the process, for tests of this crate and of its callers.
+//! An agent that never leaves the process, for tests of this crate and of its callers.
 
 use std::sync::Mutex;
 
 use crate::agent::{Agent, AgentCall, AgentOutcome};
-use crate::backend::{Backend, BackendError};
+use crate::backend::BackendError;
 
 /// Answers prompts with canned replies, or fails with one canned message, and remembers the
 /// prompts it was given.
@@ -23,16 +23,11 @@ enum Replies {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FakeCall {
     pub prompt: String,
-    /// The agent settings, for agent sessions; `None` for plain completions.
-    pub model: Option<String>,
-    pub max_budget_usd: Option<f64>,
+    pub model: String,
+    pub max_budget_usd: f64,
 }
 
 impl FakeBackend {
-    pub fn replying(reply: &str) -> Self {
-        Self::new(Replies::Always(Ok(reply.to_string())))
-    }
-
     pub fn failing(message: &str) -> Self {
         Self::new(Replies::Always(Err(message.to_string())))
     }
@@ -100,24 +95,14 @@ impl FakeBackend {
     }
 }
 
-impl Backend for FakeBackend {
-    fn complete(&self, prompt: &str) -> Result<String, BackendError> {
-        self.answer(FakeCall {
-            prompt: prompt.to_string(),
-            model: None,
-            max_budget_usd: None,
-        })
-    }
-}
-
 /// A canned failure is a session that ended without a reply and still cost money; a prompt no
 /// needle matches is a broken test, so it fails as the program would.
 impl Agent for FakeBackend {
     fn run(&self, prompt: &str, call: &AgentCall) -> Result<AgentOutcome, BackendError> {
         let call = FakeCall {
             prompt: prompt.to_string(),
-            model: Some(call.model.to_string()),
-            max_budget_usd: Some(call.max_budget_usd),
+            model: call.model.to_string(),
+            max_budget_usd: call.max_budget_usd,
         };
         if let Replies::Always(Err(message)) = &self.replies {
             self.log(call);
@@ -158,8 +143,8 @@ mod tests {
 
         let calls = fake.calls();
         assert_eq!(calls.len(), 3);
-        assert_eq!(calls[0].model.as_deref(), Some("m"));
-        assert_eq!(calls[0].max_budget_usd, Some(2.0));
+        assert_eq!(calls[0].model, "m");
+        assert_eq!(calls[0].max_budget_usd, 2.0);
     }
 
     #[test]

@@ -15,6 +15,8 @@ pub enum Error {
     BadRequest(String),
     /// The request names something the graph does not have.
     NotFound(String),
+    /// The Map button's run could not be started.
+    MapNotStarted(String),
 }
 
 impl fmt::Display for Error {
@@ -26,6 +28,7 @@ impl fmt::Display for Error {
             Error::Overrides(error) => write!(formatter, "{error}"),
             Error::BadRequest(message) => write!(formatter, "bad request: {message}"),
             Error::NotFound(what) => write!(formatter, "not found: {what}"),
+            Error::MapNotStarted(message) => write!(formatter, "cannot start mapping: {message}"),
         }
     }
 }
@@ -37,7 +40,7 @@ impl std::error::Error for Error {
             Error::Describe(error) => Some(error),
             Error::Overrides(error) => Some(error),
             Error::Bind(error) => Some(error.as_ref()),
-            Error::BadRequest(_) | Error::NotFound(_) => None,
+            Error::BadRequest(_) | Error::NotFound(_) | Error::MapNotStarted(_) => None,
         }
     }
 }

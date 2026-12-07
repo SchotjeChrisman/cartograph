@@ -202,13 +202,12 @@ fn a_first_map_splits_the_project_and_maps_every_system() {
     assert_eq!(job_state(&reader).0, JobState::Done);
 
     let calls = agent.calls();
-    assert_eq!(calls[0].model.as_deref(), Some("claude-opus-5-5"));
-    assert_eq!(calls[0].max_budget_usd, Some(5.0));
+    assert_eq!(calls[0].model, "claude-opus-5-5");
+    assert_eq!(calls[0].max_budget_usd, 5.0);
     assert!(
         calls[1..]
             .iter()
-            .all(|call| call.model.as_deref() == Some("claude-sonnet-5-5")
-                && call.max_budget_usd == Some(1.5))
+            .all(|call| call.model == "claude-sonnet-5-5" && call.max_budget_usd == 1.5)
     );
 
     let status = map_status(&reader, NOW).unwrap();

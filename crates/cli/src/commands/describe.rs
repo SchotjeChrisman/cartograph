@@ -4,7 +4,7 @@
 use std::fs::OpenOptions;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use describe::{
     AgentCli, HEARTBEAT, MapStatus, Mapper, RUN_CEILING_USD, RunOutcome, RunReport, map_status,
@@ -26,7 +26,8 @@ pub fn run(root: &Path, args: &DescribeArgs, as_json: bool) -> Result<String> {
         return status(&dir, as_json);
     }
     if args.background {
-        start_in_background(root, &dir, args)?;
+        // This process exits at once, so the child is left to init to reap.
+        start_in_background(root, &dir, args.backend, args.cooldown)?;
         return Ok(String::new());
     }
     map(root, &dir, args.backend)
@@ -78,40 +79,46 @@ fn report_line(report: &RunReport) -> String {
     )
 }
 
-/// Starts `describe` as its own detached process and returns at once. Prints nothing, since a
-/// SessionStart hook's output becomes the session's context.
-fn start_in_background(root: &Path, dir: &GraphDir, args: &DescribeArgs) -> Result<()> {
+/// Starts `describe` as its own detached process and returns at once, with the child when one
+/// was started. Prints nothing, since a SessionStart hook's output becomes the session's context.
+/// With `cooldown`, a run that finished within the last 6 hours holds the start off.
+pub fn start_in_background(
+    root: &Path,
+    dir: &GraphDir,
+    backend: AgentChoice,
+    cooldown: bool,
+) -> Result<Option<Child>> {
     // A hook runs in every session, indexed project or not; without a graph there is nothing to
     // map, which is worth a note but not a failed hook.
     let reader = match Reader::open(dir) {
         Ok(reader) => reader,
         Err(graph::Error::NotIndexed(_)) => {
             eprintln!("cartograph: no graph here; run `cartograph index` to map this project");
-            return Ok(());
+            return Ok(None);
         }
         Err(error) => return Err(error.into()),
     };
     let status = map_status(&reader, graph::now())?;
     if status.job.as_ref().is_some_and(|job| job.running) {
-        return Ok(());
+        return Ok(None);
     }
-    if args.cooldown && in_cooldown(&status, graph::now()) {
-        return Ok(());
+    if cooldown && in_cooldown(&status, graph::now()) {
+        return Ok(None);
     }
     let log = OpenOptions::new()
         .create(true)
         .append(true)
         .open(dir.path().join(LOG_FILE))?;
-    Command::new(std::env::current_exe()?)
+    let child = Command::new(std::env::current_exe()?)
         .arg("--root")
         .arg(root)
-        .args(["describe", "--backend", args.backend.name()])
+        .args(["describe", "--backend", backend.name()])
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)
         .process_group(0)
         .spawn()?;
-    Ok(())
+    Ok(Some(child))
 }
 
 fn in_cooldown(status: &MapStatus, now: UnixSeconds) -> bool {

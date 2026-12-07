@@ -5,12 +5,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 
-use describe::{Backend, Overrides};
+use describe::{Overrides, map_status};
 use graph::{GraphDir, Reader};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::assets::asset;
-use crate::describe_on_open::describe_component;
 use crate::error::{Error, Result};
 use crate::http::{Reply, Target};
 use crate::level::level;
@@ -18,12 +17,13 @@ use crate::node::node;
 use crate::node_id::NodeId;
 use crate::search::search;
 
-/// The model backend runs on the request thread that asked for a description.
-pub type SharedBackend = Arc<dyn Backend + Send + Sync>;
+/// Starts a mapping run that goes on without the server, such as `cartograph describe
+/// --background`; the error is shown to the person who pressed Map.
+pub type MapStarter = Arc<dyn Fn() -> std::result::Result<(), String> + Send + Sync>;
 
 struct State {
     dir: GraphDir,
-    backend: SharedBackend,
+    start: MapStarter,
 }
 
 /// A bound listener that has not started answering yet.
@@ -34,13 +34,13 @@ pub struct MapServer {
 
 impl MapServer {
     /// Binds `bind` and checks the graph opens; `store_path` is the `.cartograph/` directory.
-    pub fn bind(store_path: &Path, bind: SocketAddr, backend: SharedBackend) -> Result<Self> {
+    pub fn bind(store_path: &Path, bind: SocketAddr, start: MapStarter) -> Result<Self> {
         let dir = GraphDir::at(store_path.to_path_buf());
         Reader::open(&dir)?;
         let server = Server::http(bind).map_err(Error::Bind)?;
         Ok(MapServer {
             server,
-            state: Arc::new(State { dir, backend }),
+            state: Arc::new(State { dir, start }),
         })
     }
 
@@ -52,8 +52,8 @@ impl MapServer {
             .expect("the server listens on an IP socket")
     }
 
-    /// Answers requests until the process ends, one thread per request so a describe call that
-    /// runs for minutes does not hold up the pictures.
+    /// Answers requests until the process ends, one thread per request so a slow one does not
+    /// hold up the pictures.
     // ponytail: unbounded threads; a pool if a shared map ever sees many viewers.
     pub fn run(self) -> ! {
         for request in self.server.incoming_requests() {
@@ -81,7 +81,8 @@ fn route(state: &State, method: &Method, target: &Target) -> Reply {
         (Method::Get, "/api/level") => api(|| level_reply(state, target)),
         (Method::Get, "/api/node") => api(|| node_reply(state, target)),
         (Method::Get, "/api/search") => api(|| search_reply(state, target)),
-        (Method::Post, "/api/describe") => api(|| describe_reply(state, target)),
+        (Method::Get, "/api/map") => api(|| map_reply(state)),
+        (Method::Post, "/api/map") => api(|| start_map(state)),
         (Method::Get, path) if !path.starts_with("/api/") => {
             asset(path).unwrap_or_else(Reply::not_found)
         }
@@ -91,7 +92,7 @@ fn route(state: &State, method: &Method, target: &Target) -> Reply {
 }
 
 fn is_known_api(path: &str) -> bool {
-    ["/api/level", "/api/node", "/api/search", "/api/describe"].contains(&path)
+    ["/api/level", "/api/node", "/api/search", "/api/map"].contains(&path)
 }
 
 fn api(handler: impl FnOnce() -> Result<Reply>) -> Reply {
@@ -123,14 +124,13 @@ fn search_reply(state: &State, target: &Target) -> Result<Reply> {
     )?)
 }
 
-fn describe_reply(state: &State, target: &Target) -> Result<Reply> {
-    let id = NodeId::parse(required(target, "id")?)?;
-    Reply::json(&describe_component(
-        &state.dir,
-        state.backend.as_ref(),
-        &Overrides::load(&state.dir)?,
-        id,
-    )?)
+fn map_reply(state: &State) -> Result<Reply> {
+    Reply::json(&map_status(&Reader::open(&state.dir)?, graph::now())?)
+}
+
+fn start_map(state: &State) -> Result<Reply> {
+    (state.start)().map_err(Error::MapNotStarted)?;
+    map_reply(state)
 }
 
 fn required<'a>(target: &'a Target, key: &str) -> Result<&'a str> {

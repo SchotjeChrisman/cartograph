@@ -1,22 +1,13 @@
-//! Validating what the model answered: a JSON object with a name, a paragraph and tags.
+//! Reading the JSON object out of an agent reply and checking names, paragraphs and tags.
 
 use std::fmt;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 const MAX_NAME_CHARS: usize = 60;
 const MAX_PARAGRAPH_CHARS: usize = 1200;
 const MAX_TAGS: usize = 8;
 const MAX_TAG_CHARS: usize = 32;
-
-/// A description as the model wrote it, checked and trimmed.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Generated {
-    pub name: String,
-    pub paragraph: String,
-    pub tags: Vec<String>,
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OutputError {
@@ -39,17 +30,6 @@ impl fmt::Display for OutputError {
 }
 
 impl std::error::Error for OutputError {}
-
-/// Parses a reply, tolerating prose or a code fence around the object, which models add even
-/// when told not to.
-pub fn parse_reply(reply: &str) -> Result<Generated, OutputError> {
-    let generated: Generated = parse_json(reply)?;
-    Ok(Generated {
-        name: checked_name(&generated.name)?,
-        paragraph: checked_paragraph("paragraph", &generated.paragraph)?,
-        tags: checked_tags(&generated.tags)?,
-    })
-}
 
 /// The outermost `{ ... }` object of a reply as `T`, tolerating prose or a code fence around it.
 pub fn parse_json<T: DeserializeOwned>(reply: &str) -> Result<T, OutputError> {
@@ -99,6 +79,23 @@ fn single_line(what: &str, text: &str, max_chars: usize) -> Result<String, Outpu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Generated {
+        name: String,
+        paragraph: String,
+        tags: Vec<String>,
+    }
+
+    fn parse_reply(reply: &str) -> Result<Generated, OutputError> {
+        let generated: Generated = parse_json(reply)?;
+        Ok(Generated {
+            name: checked_name(&generated.name)?,
+            paragraph: checked_paragraph("paragraph", &generated.paragraph)?,
+            tags: checked_tags(&generated.tags)?,
+        })
+    }
 
     const VALID: &str = r#"{"name": "Graph store", "paragraph": "Keeps the graph.", "tags": ["storage", "sqlite"]}"#;
 

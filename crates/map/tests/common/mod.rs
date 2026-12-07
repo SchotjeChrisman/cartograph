@@ -1,6 +1,7 @@
 //! A small graph on disk and a server over it, shared by the tests and the browser-check example.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use graph::{
     Component, ComponentId, ContentHash, Description, EdgeFact, EdgeKind, FileFacts, FileRecord,
@@ -8,8 +9,11 @@ use graph::{
 };
 
 pub const NOW: i64 = 1_700_000_000;
-pub const REPLY: &str =
-    r#"{"name": "Storage layer", "paragraph": "Keeps data on disk.", "tags": ["io"]}"#;
+
+/// A Map button that accepts the press and starts nothing.
+pub fn idle_starter() -> map::MapStarter {
+    Arc::new(|| Ok(()))
+}
 
 pub struct Scratch(pub PathBuf);
 

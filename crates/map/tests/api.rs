@@ -4,20 +4,16 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::{REPLY, Scratch, write_fixture};
-use describe::FakeBackend;
-use map::MapServer;
+use common::{Scratch, write_fixture};
+use map::{MapServer, MapStarter};
 
-/// Serves the fixture on a free local port with a fake describer, in a background thread.
-pub fn serve_fixture(scratch: &Scratch, backend: FakeBackend) -> SocketAddr {
+/// Serves the fixture on a free local port in a background thread.
+pub fn serve_fixture(scratch: &Scratch, start: MapStarter) -> SocketAddr {
     write_fixture(&scratch.dir());
-    let server = MapServer::bind(
-        scratch.dir().path(),
-        "127.0.0.1:0".parse().unwrap(),
-        Arc::new(backend),
-    )
-    .unwrap();
+    let server =
+        MapServer::bind(scratch.dir().path(), "127.0.0.1:0".parse().unwrap(), start).unwrap();
     let address = server.local_addr();
     std::thread::spawn(move || server.run());
     address
@@ -68,7 +64,7 @@ pub fn names(boxes: &serde_json::Value) -> HashMap<String, String> {
 #[test]
 fn top_level_shows_systems_with_no_edges_between_them() {
     let scratch = Scratch::new("top");
-    let address = serve_fixture(&scratch, FakeBackend::replying(REPLY));
+    let address = serve_fixture(&scratch, common::idle_starter());
 
     let level = request(address, "GET", "/api/level").json();
 
@@ -83,7 +79,7 @@ fn top_level_shows_systems_with_no_edges_between_them() {
 #[test]
 fn a_system_shows_its_children_with_weighted_arrows_and_staleness() {
     let scratch = Scratch::new("children");
-    let address = serve_fixture(&scratch, FakeBackend::replying(REPLY));
+    let address = serve_fixture(&scratch, common::idle_starter());
 
     let level = request(address, "GET", "/api/level?parent=c1").json();
 
@@ -118,7 +114,7 @@ fn a_system_shows_its_children_with_weighted_arrows_and_staleness() {
 #[test]
 fn a_component_without_children_shows_its_files() {
     let scratch = Scratch::new("files");
-    let address = serve_fixture(&scratch, FakeBackend::replying(REPLY));
+    let address = serve_fixture(&scratch, common::idle_starter());
 
     let level = request(address, "GET", "/api/level?parent=c2").json();
 
@@ -142,7 +138,7 @@ fn a_component_without_children_shows_its_files() {
 #[test]
 fn node_detail_has_symbols_staleness_and_the_equivalent_command() {
     let scratch = Scratch::new("node");
-    let address = serve_fixture(&scratch, FakeBackend::replying(REPLY));
+    let address = serve_fixture(&scratch, common::idle_starter());
 
     let node = request(address, "GET", "/api/node?id=c2").json();
 
@@ -163,7 +159,7 @@ fn node_detail_has_symbols_staleness_and_the_equivalent_command() {
 #[test]
 fn search_finds_components_and_symbols() {
     let scratch = Scratch::new("search");
-    let address = serve_fixture(&scratch, FakeBackend::replying(REPLY));
+    let address = serve_fixture(&scratch, common::idle_starter());
 
     let by_component = request(address, "GET", "/api/search?q=stor").json();
     let by_symbol = request(address, "GET", "/api/search?q=net_a_rs%3A%3Af1").json();
@@ -183,47 +179,63 @@ fn search_finds_components_and_symbols() {
 }
 
 #[test]
-fn opening_an_undescribed_component_writes_its_description_once() {
-    let scratch = Scratch::new("describe");
-    let address = serve_fixture(&scratch, FakeBackend::replying(REPLY));
+fn the_map_status_of_a_graph_no_agent_has_mapped_says_so() {
+    let scratch = Scratch::new("map-status");
+    let address = serve_fixture(&scratch, common::idle_starter());
 
-    let first = request(address, "POST", "/api/describe?id=c3").json();
-    let second = request(address, "POST", "/api/describe?id=c3").json();
-    let level = request(address, "GET", "/api/level?parent=c1").json();
+    let status = request(address, "GET", "/api/map").json();
 
-    assert_eq!(first["outcome"], "generated");
-    assert_eq!(first["node"]["name"], "Storage layer");
-    assert_eq!(first["node"]["summary"], "Keeps data on disk.");
-    assert_eq!(second["outcome"], "cached");
-    assert_eq!(names(&level["boxes"])["c3"], "Storage layer");
+    assert_eq!(status["mapped"], false);
+    assert_eq!(status["systems"], 0);
+    assert_eq!(status["job"], serde_json::Value::Null);
 }
 
 #[test]
-fn a_failing_backend_is_reported_not_hidden() {
-    let scratch = Scratch::new("describe-fail");
-    let address = serve_fixture(&scratch, FakeBackend::failing("model offline"));
+fn the_map_button_starts_a_run_and_answers_with_the_status() {
+    let scratch = Scratch::new("map-start");
+    let started = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&started);
+    let start: MapStarter = Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    let address = serve_fixture(&scratch, start);
 
-    let response = request(address, "POST", "/api/describe?id=c3");
+    let response = request(address, "POST", "/api/map");
+
+    assert_eq!(response.status, 200);
+    assert!(response.json()["mapped"].is_boolean());
+    assert_eq!(started.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_run_that_cannot_start_is_reported_not_hidden() {
+    let scratch = Scratch::new("map-start-fail");
+    let start: MapStarter = Arc::new(|| Err("no claude on PATH".to_string()));
+    let address = serve_fixture(&scratch, start);
+
+    let response = request(address, "POST", "/api/map");
 
     assert_eq!(response.status, 500);
     assert!(
         response.json()["error"]
             .as_str()
             .unwrap()
-            .contains("model offline")
+            .contains("no claude on PATH")
     );
 }
 
 #[test]
 fn bad_requests_get_clear_statuses() {
     let scratch = Scratch::new("errors");
-    let address = serve_fixture(&scratch, FakeBackend::replying(REPLY));
+    let address = serve_fixture(&scratch, common::idle_starter());
 
     assert_eq!(request(address, "GET", "/api/level?parent=zzz").status, 400);
     assert_eq!(request(address, "GET", "/api/level?parent=f1").status, 400);
     assert_eq!(request(address, "GET", "/api/level?parent=c99").status, 404);
     assert_eq!(request(address, "GET", "/api/node").status, 400);
-    assert_eq!(request(address, "POST", "/api/describe?id=f1").status, 400);
+    assert_eq!(request(address, "POST", "/api/describe?id=c3").status, 404);
+    assert_eq!(request(address, "PUT", "/api/map").status, 405);
     assert_eq!(request(address, "GET", "/api/nope").status, 404);
     assert_eq!(request(address, "POST", "/api/level").status, 405);
     assert_eq!(request(address, "GET", "/missing.js").status, 404);
@@ -232,7 +244,7 @@ fn bad_requests_get_clear_statuses() {
 #[test]
 fn the_embedded_page_is_served_at_the_root() {
     let scratch = Scratch::new("assets");
-    let address = serve_fixture(&scratch, FakeBackend::replying(REPLY));
+    let address = serve_fixture(&scratch, common::idle_starter());
 
     let page = request(address, "GET", "/");
 
