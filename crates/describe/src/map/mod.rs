@@ -3,6 +3,7 @@
 
 mod parts;
 mod patterns;
+mod prompts;
 mod systems;
 
 use std::fmt;
@@ -10,6 +11,7 @@ use std::fmt;
 use crate::output::{OutputError, checked_name, checked_paragraph, checked_tags};
 
 pub use parts::{PartPlan, SystemMap, validate_parts};
+pub use prompts::{Remap, pass_one_prompt, pass_two_prompt};
 pub use systems::{ExistingSystem, SystemPlan, validate_systems};
 
 /// How many files an error lists before it only counts the rest.

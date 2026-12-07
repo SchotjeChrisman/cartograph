@@ -17,7 +17,8 @@ pub use backend::{Backend, BackendError, ProcessBackend};
 pub use error::{Error, Result};
 pub use fake::FakeBackend;
 pub use map::{
-    ExistingSystem, PartPlan, ReplyError, SystemMap, SystemPlan, validate_parts, validate_systems,
+    ExistingSystem, PartPlan, Remap, ReplyError, SystemMap, SystemPlan, pass_one_prompt,
+    pass_two_prompt, validate_parts, validate_systems,
 };
 pub use output::{Generated, OutputError, parse_json, parse_reply};
 pub use overrides::{Override, Overrides, OverridesError};
