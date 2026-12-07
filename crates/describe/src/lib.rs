@@ -19,8 +19,9 @@ pub use backend::{Backend, BackendError, ProcessBackend};
 pub use error::{Error, Result};
 pub use fake::{FakeBackend, FakeCall};
 pub use map::{
-    ExistingSystem, PartPlan, Remap, ReplyError, SystemMap, SystemPlan, pass_one_prompt,
-    pass_two_prompt, validate_parts, validate_systems,
+    ExistingSystem, HEARTBEAT, MAP_JOB_KIND, MAP_LEASE_SECONDS, MapStatus, Mapper, PartPlan,
+    RUN_CEILING_USD, Remap, ReplyError, RunOutcome, RunReport, RunStatus, SystemMap, SystemPlan,
+    map_status, pass_one_prompt, pass_two_prompt, validate_parts, validate_systems,
 };
 pub use output::{Generated, OutputError, parse_json, parse_reply};
 pub use overrides::{Override, Overrides, OverridesError};

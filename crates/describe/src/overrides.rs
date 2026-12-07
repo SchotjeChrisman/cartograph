@@ -1,6 +1,6 @@
 //! `.cartograph/overrides.toml`: text written by a person, which always beats the model's.
 //!
-//! One table per component, keyed by the component's generated name (its directory path):
+//! One table per component, keyed by its id (`["#12"]`, which survives remaps) or its name:
 //!
 //! ```toml
 //! ["crates/graph"]
@@ -118,9 +118,11 @@ impl Overrides {
     }
 
     /// `description` with the person's fields laid over it. Readers call this on every
-    /// description they show, so an override edited after the model ran still wins.
+    /// description they show, so an override edited after the model ran still wins. An entry
+    /// keyed by the component's id (`["#12"]`), which survives remaps, beats one keyed by name.
     pub fn apply(&self, component_name: &str, mut description: Description) -> Description {
-        if let Some(entry) = self.for_component(component_name) {
+        let by_id = self.0.get(&format!("#{}", description.component.0));
+        if let Some(entry) = by_id.or_else(|| self.for_component(component_name)) {
             if let Some(name) = &entry.name {
                 description.name = name.clone();
             }
@@ -160,6 +162,14 @@ mod tests {
         assert_eq!(applied.name, "Graph store");
         assert_eq!(applied.summary, "Model summary");
         assert_eq!(applied.tags, ["model"]);
+    }
+
+    #[test]
+    fn an_entry_keyed_by_id_beats_one_keyed_by_name() {
+        let overrides =
+            Overrides::parse("[\"#1\"]\nname = \"By id\"\n[\"Model name\"]\nname = \"By name\"\n")
+                .unwrap();
+        assert_eq!(overrides.apply("Model name", description()).name, "By id");
     }
 
     #[test]

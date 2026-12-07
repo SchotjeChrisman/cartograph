@@ -166,7 +166,7 @@ fn five_thousand_files_split_by_prefixes_and_a_rest_part() {
         rest("Other"),
     ]);
 
-    let map = validate_parts(&reply, &files).unwrap();
+    let map = validate_parts(&reply, &files, &[]).unwrap();
 
     let engine = &map.parts[0];
     assert!(engine.files.is_empty());
@@ -181,7 +181,11 @@ fn five_thousand_files_split_by_prefixes_and_a_rest_part() {
 #[test]
 fn every_file_must_land_in_a_part() {
     let files = ["a/x.rs", "b/y.rs"];
-    let found = problems(validate_parts(&parts_reply(&[leaf("A", &["a/"])]), &files));
+    let found = problems(validate_parts(
+        &parts_reply(&[leaf("A", &["a/"])]),
+        &files,
+        &[],
+    ));
     assert_eq!(found, ["1 files are in no part: b/y.rs"]);
 }
 
@@ -204,7 +208,7 @@ fn the_shape_of_the_part_tree_is_enforced() {
         rest("Rest two"),
     ]);
 
-    let found = problems(validate_parts(&reply, &files));
+    let found = problems(validate_parts(&reply, &files, &[]));
 
     for expected in [
         "part `Deeper`: at most 2 levels of parts below a system",
@@ -222,7 +226,7 @@ fn the_shape_of_the_part_tree_is_enforced() {
 #[test]
 fn a_rest_part_with_nothing_left_over_is_rejected() {
     let reply = parts_reply(&[leaf("A", &["a/"]), rest("Rest")]);
-    let found = problems(validate_parts(&reply, &["a/x.rs"]));
+    let found = problems(validate_parts(&reply, &["a/x.rs"], &[]));
     assert_eq!(found, ["rest part `Rest` holds no files; drop it"]);
 }
 
@@ -233,6 +237,16 @@ fn a_node_holds_at_most_fifty_parts() {
     let parts: Vec<Value> = (0..51)
         .map(|n| leaf(&format!("P{n}"), &[&format!("p{n}/")]))
         .collect();
-    let found = problems(validate_parts(&parts_reply(&parts), &files));
+    let found = problems(validate_parts(&parts_reply(&parts), &files, &[]));
     assert_eq!(found, ["give 1 to 50 parts per part list"]);
+}
+
+#[test]
+fn new_parts_may_not_reuse_the_names_of_parts_that_stay() {
+    let reply = parts_reply(&[leaf("parser", &["a/"])]);
+    let found = problems(validate_parts(&reply, &["a/x.rs"], &["Parser".to_string()]));
+    assert_eq!(
+        found,
+        ["part name `parser` belongs to a part that stays; pick another"]
+    );
 }

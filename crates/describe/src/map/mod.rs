@@ -1,10 +1,15 @@
 //! Mapping the project: an agent splits it into systems (pass 1), then each system into parts
-//! (pass 2). This module checks what the agent answers against the real file list.
+//! (pass 2). The agent's replies are checked against the real file list, and each finished
+//! system is saved on its own.
 
 mod parts;
 mod patterns;
 mod prompts;
+mod run;
+mod status;
 mod systems;
+mod tree;
+mod work;
 
 use std::fmt;
 
@@ -12,6 +17,10 @@ use crate::output::{OutputError, checked_name, checked_paragraph, checked_tags};
 
 pub use parts::{PartPlan, SystemMap, validate_parts};
 pub use prompts::{Remap, pass_one_prompt, pass_two_prompt};
+pub use run::{
+    HEARTBEAT, MAP_JOB_KIND, MAP_LEASE_SECONDS, Mapper, RUN_CEILING_USD, RunOutcome, RunReport,
+};
+pub use status::{MapStatus, RunStatus, map_status};
 pub use systems::{ExistingSystem, SystemPlan, validate_systems};
 
 /// How many files an error lists before it only counts the rest.

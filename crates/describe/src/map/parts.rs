@@ -66,8 +66,13 @@ struct Leaves {
     rest: Option<(usize, String)>,
 }
 
-/// Checks a pass-2 reply for a system holding `files` (in path order).
-pub fn validate_parts(reply: &str, files: &[&str]) -> Result<SystemMap, ReplyError> {
+/// Checks a pass-2 reply for a system holding `files` (in path order). `kept_parts` names the
+/// system's parts that stay on a remap; new parts directly under the system may not reuse them.
+pub fn validate_parts(
+    reply: &str,
+    files: &[&str],
+    kept_parts: &[String],
+) -> Result<SystemMap, ReplyError> {
     let reply: Reply = parse_json(reply)?;
     let mut problems = Vec::new();
     let description = checked_paragraph("description", &reply.description)
@@ -77,6 +82,17 @@ pub fn validate_parts(reply: &str, files: &[&str]) -> Result<SystemMap, ReplyErr
         Default::default()
     });
     let mut leaves = Leaves::default();
+    for part in &reply.parts {
+        if kept_parts
+            .iter()
+            .any(|kept| kept.eq_ignore_ascii_case(part.name.trim()))
+        {
+            problems.push(format!(
+                "part name `{}` belongs to a part that stays; pick another",
+                part.name
+            ));
+        }
+    }
     let drafts = draft_parts(reply.parts, 1, &mut leaves, &mut problems);
     let leaf_files = place_files(&leaves, files, &mut problems);
     let parts = drafts
