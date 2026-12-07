@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use graph::ComponentId;
 use query::{
     DEFAULT_BUDGET, DEFAULT_DEPTH, DEFAULT_IMPACT_DEPTH, DEFAULT_PATH_DEPTH, Page, Relation,
@@ -13,8 +13,6 @@ use query::{
 
 /// Where `cartograph map` listens unless told otherwise.
 const DEFAULT_MAP_ADDRESS: &str = "0.0.0.0:8787";
-/// How many levels `cartograph describe` fills unless told otherwise: system and subsystem.
-const DEFAULT_DESCRIBE_LEVELS: u32 = 2;
 
 #[derive(Parser)]
 #[command(name = "cartograph", version, about = "Queryable code graph and map")]
@@ -36,7 +34,7 @@ pub enum Command {
     Query(QueryCommand),
     /// Index the tree into its graph; only changed files are parsed again.
     Index,
-    /// Write plain-English descriptions of components with a model backend.
+    /// Map the project with an agent that reads the code: systems, parts and their descriptions.
     Describe(DescribeArgs),
     /// Group files into the system > subsystem > component > file tree.
     Cluster(ClusterArgs),
@@ -158,18 +156,34 @@ pub struct ImpactArgs {
 
 #[derive(Args)]
 pub struct DescribeArgs {
-    /// `claude`, `codex` or `ollama:<model>`.
-    #[arg(long, default_value = "claude")]
-    pub backend: String,
-    /// Start at this component id instead of the top level.
+    /// The agent CLI that reads the code.
+    #[arg(long, value_enum, default_value_t = AgentChoice::Claude)]
+    pub backend: AgentChoice,
+    /// Start the run as a detached process and return at once, printing nothing.
+    #[arg(long, conflicts_with = "status")]
+    pub background: bool,
+    /// With --background: do nothing within 6 hours of the last finished run (for hooks).
+    #[arg(long, requires = "background")]
+    pub cooldown: bool,
+    /// Show how much is mapped and how the latest run went, instead of mapping.
     #[arg(long)]
-    pub component: Option<i64>,
-    /// How many levels to describe, counting the start.
-    #[arg(long, default_value_t = DEFAULT_DESCRIBE_LEVELS, conflicts_with = "all")]
-    pub depth: u32,
-    /// Describe every level.
-    #[arg(long)]
-    pub all: bool,
+    pub status: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AgentChoice {
+    Claude,
+    Codex,
+}
+
+impl AgentChoice {
+    /// The value as typed on the command line.
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentChoice::Claude => "claude",
+            AgentChoice::Codex => "codex",
+        }
+    }
 }
 
 #[derive(Args)]
@@ -259,11 +273,5 @@ impl ExploreArgs {
             (_, _, true) => Relation::Contains,
             _ => Relation::All,
         }
-    }
-}
-
-impl DescribeArgs {
-    pub fn levels(&self) -> u32 {
-        if self.all { u32::MAX } else { self.depth }
     }
 }

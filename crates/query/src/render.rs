@@ -265,7 +265,7 @@ pub fn overview_header(parent: Option<&ComponentView>, child_count: usize) -> St
     match parent {
         Some(parent) => format!("{}: children {child_count}", component_line(parent)),
         None if child_count == 0 => {
-            "overview: no components yet; run `cartograph cluster` to group the code".to_string()
+            "overview: not mapped yet; run `cartograph describe`".to_string()
         }
         None => format!("overview: components {child_count}"),
     }

@@ -69,7 +69,12 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
+/// Writes `text` with one trailing newline; nothing at all for empty text, since some callers,
+/// such as a SessionStart hook, take any output as content.
 fn print(text: &str) -> Result<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{}", text.trim_end())?;
     Ok(())

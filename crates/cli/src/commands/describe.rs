@@ -1,56 +1,150 @@
+//! `cartograph describe`: an agent maps the project into systems and parts. `--background`
+//! starts that detached for hooks and Map buttons; `--status` reports on it.
+
+use std::fs::OpenOptions;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use describe::{
-    DEFAULT_TOKEN_CAP, Describer, GraphSliceSource, Outcome, Overrides, ProcessBackend,
+    AgentCli, HEARTBEAT, MapStatus, Mapper, RUN_CEILING_USD, RunOutcome, RunReport, map_status,
 };
-use graph::{ComponentId, GraphDir, Reader, Writer};
-use serde_json::json;
+use graph::{GraphDir, Reader, UnixSeconds};
+use index::{IndexOptions, index_directory};
 
 use crate::Result;
-use crate::args::DescribeArgs;
+use crate::args::{AgentChoice, DescribeArgs};
+
+/// Where a background run writes what it would have printed.
+const LOG_FILE: &str = "describe.log";
+/// How long a hook-started run waits after the last finished run, failed ones included.
+const COOLDOWN_SECONDS: UnixSeconds = 6 * 60 * 60;
 
 pub fn run(root: &Path, args: &DescribeArgs, as_json: bool) -> Result<String> {
     let dir = GraphDir::of_root(root);
-    let reader = Reader::open(&dir)?;
-    let mut writer = Writer::open(&dir)?;
-    let backend = ProcessBackend::from_name(&args.backend)?;
-    let source = GraphSliceSource::load(&reader)?;
-    let overrides = Overrides::load(&dir)?;
-    let describer = Describer {
-        backend: &backend,
-        source: &source,
-        overrides: &overrides,
-        owner: format!("cli-{}", std::process::id()),
-        token_cap: DEFAULT_TOKEN_CAP,
-    };
-    let outcomes = describer.describe_down(
-        &reader,
-        &mut writer,
-        args.component.map(ComponentId),
-        args.levels(),
-        graph::now(),
-    )?;
-    let lines = outcomes
-        .iter()
-        .map(|(id, outcome)| (id.0, outcome_label(outcome)));
-    Ok(if as_json {
-        let rows: Vec<_> = lines
-            .map(|(id, outcome)| json!({ "component": id, "outcome": outcome }))
-            .collect();
-        serde_json::to_string(&rows)?
-    } else {
-        lines
-            .map(|(id, outcome)| format!("component {id}: {outcome}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
+    if args.status {
+        return status(&dir, as_json);
+    }
+    if args.background {
+        start_in_background(root, &dir, args)?;
+        return Ok(String::new());
+    }
+    map(root, &dir, args.backend)
 }
 
-fn outcome_label(outcome: &Outcome) -> String {
-    match outcome {
-        Outcome::Cached => "already described".to_string(),
-        Outcome::Generated => "described".to_string(),
-        Outcome::Overridden => "written from overrides".to_string(),
-        Outcome::InProgress { owner } => format!("being described by {owner}"),
+fn map(root: &Path, dir: &GraphDir, backend: AgentChoice) -> Result<String> {
+    index_directory(root, &IndexOptions::default())?;
+    let cartograph = std::env::current_exe()?;
+    let agent = match backend {
+        AgentChoice::Claude => AgentCli::claude(root, &cartograph),
+        AgentChoice::Codex => AgentCli::codex(root, &cartograph),
+    };
+    let mapper = Mapper {
+        agent: &agent,
+        dir: dir.clone(),
+        owner: format!("cli-{}", std::process::id()),
+        clock: graph::now,
+        heartbeat: HEARTBEAT,
+        ceiling_usd: RUN_CEILING_USD,
+    };
+    match mapper.run()? {
+        RunOutcome::NothingToDo => Ok("the map is current".to_string()),
+        RunOutcome::HeldBy { owner } => Ok(format!("another run is mapping ({owner})")),
+        RunOutcome::Ran(report) if report.failures.is_empty() && !report.ceiling_reached => {
+            Ok(report_line(&report))
+        }
+        RunOutcome::Ran(report) => {
+            let mut lines = vec![report_line(&report)];
+            lines.extend(
+                report
+                    .failures
+                    .iter()
+                    .map(|failure| format!("failed: {failure}")),
+            );
+            if report.ceiling_reached {
+                lines.push(format!(
+                    "stopped at the ${RUN_CEILING_USD:.2} ceiling; run `cartograph describe` again to continue"
+                ));
+            }
+            Err(lines.join("\n").into())
+        }
     }
+}
+
+fn report_line(report: &RunReport) -> String {
+    format!(
+        "{}: mapped {} systems for ${:.2}",
+        report.key, report.systems_mapped, report.cost_usd
+    )
+}
+
+/// Starts `describe` as its own detached process and returns at once. Prints nothing, since a
+/// SessionStart hook's output becomes the session's context.
+fn start_in_background(root: &Path, dir: &GraphDir, args: &DescribeArgs) -> Result<()> {
+    // A hook runs in every session, indexed project or not; without a graph there is nothing to
+    // map, which is worth a note but not a failed hook.
+    let reader = match Reader::open(dir) {
+        Ok(reader) => reader,
+        Err(graph::Error::NotIndexed(_)) => {
+            eprintln!("cartograph: no graph here; run `cartograph index` to map this project");
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let status = map_status(&reader, graph::now())?;
+    if status.job.as_ref().is_some_and(|job| job.running) {
+        return Ok(());
+    }
+    if args.cooldown && in_cooldown(&status, graph::now()) {
+        return Ok(());
+    }
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.path().join(LOG_FILE))?;
+    Command::new(std::env::current_exe()?)
+        .arg("--root")
+        .arg(root)
+        .args(["describe", "--backend", args.backend.name()])
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .process_group(0)
+        .spawn()?;
+    Ok(())
+}
+
+fn in_cooldown(status: &MapStatus, now: UnixSeconds) -> bool {
+    status
+        .job
+        .as_ref()
+        .and_then(|job| job.finished_at)
+        .is_some_and(|finished_at| finished_at + COOLDOWN_SECONDS > now)
+}
+
+fn status(dir: &GraphDir, as_json: bool) -> Result<String> {
+    let status = map_status(&Reader::open(dir)?, graph::now())?;
+    if as_json {
+        return Ok(serde_json::to_string(&status)?);
+    }
+    let mut line = if status.mapped {
+        format!(
+            "mapped: {} systems, {} to map again, {} unplaced files",
+            status.systems, status.stale_systems, status.unplaced_files
+        )
+    } else {
+        "not mapped yet; run `cartograph describe`".to_string()
+    };
+    if let Some(job) = &status.job {
+        let state = if job.running {
+            "running"
+        } else {
+            job.state.as_str()
+        };
+        line.push_str(&format!("\nlatest run: {state}"));
+        if let Some(detail) = &job.detail {
+            line.push_str(&format!(": {detail}"));
+        }
+    }
+    Ok(line)
 }
