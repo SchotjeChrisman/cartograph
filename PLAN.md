@@ -84,13 +84,13 @@ Crates: graph (types + SQLite store), index (walker + parsing), languages (one m
 3. **Cluster + describe.** Hierarchical components, pluggable backends, hash-keyed cache, overrides.
 4. **Map.** Served React map, canvas boxes and arrows, panels, lazy describe from the map; headless-browser check.
 5. **Laravel plugin, `links.yaml`, agent install and strict hook.**
-6. **AI mapping** (2026-12-07): agent-written map replaces the cluster crate; Map button in herdr sidebar and map; SessionStart hook. Steps in "AI mapping build" below.
+6. **AI mapping** (2026-12-07, built on `feat/ai-mapping`): agent-written map replaces the cluster crate; Map button in herdr sidebar and map; SessionStart hook. Steps in "AI mapping build" below.
 7. After real use: `watch`, more languages and git-diff impact summaries.
 
 ## Tests
 - Per language: fixture repo with expected edges as a golden file; the test fails if an expected edge is missing or an unexpected `unresolved` appears.
 - Incremental index equals a clean full index.
-- Mapping: fake agent backend; JSON validation; every clustered file placed exactly once; remap touches only stale systems and unplaced files; ids carry over by file overlap.
+- Mapping: fake agent backend; JSON validation; every mapped file placed exactly once; remap touches only stale systems and unplaced files; ids carry over by file overlap.
 - Concurrency: many readers during a write; one indexer under 30 simultaneous stale queries.
 - Map: headless render of a fixture graph, no console errors.
 - Benchmark script against Gecko recording index time, memory and query latency.
@@ -101,9 +101,12 @@ Crates: graph (types + SQLite store), index (walker + parsing), languages (one m
 - Sidebar (default, docked on the left next to the agents): follows the focused agent's or space's folder; the system > subsystem > component tree, foldable, name and one-line description per node, stale components greyed with "(stale)"; the selected node's description, key symbols and command under the tree; repo name and Refresh on top, file count and graph age at the bottom; clear states for cartograph not on PATH, no graph (shows `cartograph index`), indexing in progress and CLI errors (stderr shown as is); "Open full view".
 - Full view (the same mod with props `{view: "full", folder, terminal}`): a new tab with the map and, split beside it, the focused agent's own terminal (`hc attach`), so the chat is the agent itself. Breadcrumb, the current component's children as boxes with descriptions, click drills in; a detail panel with description, key symbols, the equivalent command and "Ask agent about this", which types a prompt naming the component and its command into the agent's terminal (`hc send`).
 - No arrows between boxes: the CLI JSON has no component-to-component links (they exist only in the map server's `/api/level`). The detail panel lists the strongest links instead, counted from `explore` on the box's key symbols.
+- Map button (sidebar): runs `cartograph describe --background` and shows `cartograph --json describe --status` under it ("Not mapped yet", "N stale", progress, the last failure). A 2 s timer reads the status only while a run is live or just started and the window is visible; the tree reloads when a run finishes. "Update graph" only indexes.
 - A `cartograph` prop, or the mod copy's `cartograph` localStorage key, points the mod at another executable (used for testing with a fake).
 
 ## AI mapping build (milestone 6)
+Status (2026-12-07): all 13 steps built on `feat/ai-mapping`, each verified and pushed; not merged. Still to do on the Mac: the herdr visual check (herdr-mod-testing skill) and a `claude --restricted` smoke test with the MCP config. Choices made while building: DESIGN-STATE.md 20i.
+
 Plan of 2026-12-07, stress-tested by a critic against the code; decisions in DESIGN-STATE.md 20 to 20g. Rust builds and tests run on the Linux VM (`./dev.sh cargo test --workspace`); this Mac has no cargo. CI tests only on pushes to main and runs `--locked`, so every Cargo.toml change carries a hand edit of `Cargo.lock`. Every commit compiles and passes its tests: new code is built beside the old, and each old module, test and flag is deleted in the commit that removes its last user. Chris's uncommitted herdr work (`toggle.js`, `panel-memory.js`, `panel-memory.test.mjs`) is never overwritten; commits stage explicit paths only.
 
 ### Agent contract
