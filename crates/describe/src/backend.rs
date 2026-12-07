@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// A model that answers one prompt with one reply.
@@ -114,42 +115,75 @@ impl ProcessBackend {
 
 impl Backend for ProcessBackend {
     fn complete(&self, prompt: &str) -> Result<String, BackendError> {
-        let mut child = Command::new(&self.program)
-            .args(&self.args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|source| BackendError::Spawn {
-                program: self.program.clone(),
-                source,
-            })?;
-        let mut stdin = child.stdin.take().expect("stdin was requested as a pipe");
-        // Written from a thread so a program that prints before it finishes reading cannot
-        // deadlock against a full pipe.
-        let (write_result, output) = std::thread::scope(|scope| {
-            let writer = scope.spawn(move || stdin.write_all(prompt.as_bytes()));
-            let output = child.wait_with_output();
-            (writer.join().expect("stdin writer does not panic"), output)
-        });
-        let output = output.map_err(BackendError::Io)?;
+        let output = run_program(&self.program, &self.args, None, prompt)?;
         if !output.status.success() {
-            return Err(BackendError::Failed {
-                program: self.program.clone(),
-                status: output.status.code(),
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            });
-        }
-        // A broken pipe after a clean exit just means the program stopped reading early.
-        if let Err(error) = write_result
-            && error.kind() != std::io::ErrorKind::BrokenPipe
-        {
-            return Err(BackendError::Io(error));
+            return Err(output.failure(&self.program));
         }
         String::from_utf8(output.stdout).map_err(|_| BackendError::NotText {
             program: self.program.clone(),
         })
     }
+}
+
+/// What a finished program printed and how it exited.
+pub(crate) struct ProgramOutput {
+    pub status: std::process::ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl ProgramOutput {
+    pub(crate) fn failure(&self, program: &str) -> BackendError {
+        BackendError::Failed {
+            program: program.to_string(),
+            status: self.status.code(),
+            stderr: String::from_utf8_lossy(&self.stderr).trim().to_string(),
+        }
+    }
+}
+
+/// Runs `program` with `input` on stdin, in `folder` when given, and waits for it.
+pub(crate) fn run_program(
+    program: &str,
+    args: &[String],
+    folder: Option<&Path>,
+    input: &str,
+) -> Result<ProgramOutput, BackendError> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    let mut child = command.spawn().map_err(|source| BackendError::Spawn {
+        program: program.to_string(),
+        source,
+    })?;
+    let mut stdin = child.stdin.take().expect("stdin was requested as a pipe");
+    // Written from a thread so a program that prints before it finishes reading cannot
+    // deadlock against a full pipe.
+    let (write_result, output) = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(input.as_bytes()));
+        let output = child.wait_with_output();
+        (writer.join().expect("stdin writer does not panic"), output)
+    });
+    let output = output.map_err(BackendError::Io)?;
+    // A failed exit explains itself; after a clean exit a broken pipe just means the program
+    // stopped reading early.
+    if let Err(error) = write_result
+        && output.status.success()
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(BackendError::Io(error));
+    }
+    Ok(ProgramOutput {
+        status: output.status,
+        stdout: output.stdout,
+        stderr: output.stderr,
+    })
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! Lazy and top-down: [`Describer::describe_down`] fills the levels asked for and reuses any
 //! description whose component hash still matches. Index and map work without any of this.
 
+mod agent;
 mod backend;
 mod error;
 mod fake;
@@ -13,9 +14,10 @@ mod prompt;
 mod service;
 mod source;
 
+pub use agent::{Agent, AgentCall, AgentCli, AgentOutcome};
 pub use backend::{Backend, BackendError, ProcessBackend};
 pub use error::{Error, Result};
-pub use fake::FakeBackend;
+pub use fake::{FakeBackend, FakeCall};
 pub use map::{
     ExistingSystem, PartPlan, Remap, ReplyError, SystemMap, SystemPlan, pass_one_prompt,
     pass_two_prompt, validate_parts, validate_systems,
