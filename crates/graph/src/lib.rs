@@ -12,6 +12,7 @@ mod extraction_cache;
 mod facts;
 mod files;
 mod id;
+mod identity;
 mod jobs;
 mod kinds;
 mod layout;
@@ -24,6 +25,7 @@ mod read;
 mod rows;
 mod schema;
 mod slice;
+mod staleness;
 mod store;
 mod subtree;
 
@@ -34,6 +36,7 @@ pub use extraction_cache::{CachedExtraction, ExtractionCache};
 pub use facts::{EdgeFact, FileFacts, FileRecord, FileTags, NodeFact};
 pub use files::{FileLink, FileRow};
 pub use id::{ContentHash, SymbolId};
+pub use identity::{Candidate, Previous, assign_ids};
 pub use jobs::{Claim, Job, JobOutcome, JobRef};
 pub use kinds::{EdgeKind, FileStatus, JobState, NodeKind, Provenance};
 pub use layout::GraphDir;
@@ -45,5 +48,6 @@ pub use query::{
     Neighbour, Neighbours, NodeInfo, PathStep, ProblemFile, Query, Reached,
 };
 pub use slice::SLICE_NODE_CAP;
+pub use staleness::{Staleness, check_staleness, member_hash};
 pub use store::{Reader, UnixSeconds, Writer, now};
 pub use subtree::{PlacedFile, SystemSubtree};

@@ -1,9 +1,11 @@
 //! Keeps component ids stable across runs: a new component takes the id of the old one that
 //! shares most of its files, so descriptions written for it survive edits.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use graph::{Component, ComponentId, Reader};
+use crate::components::{Component, ComponentId};
+use crate::error::Result;
+use crate::store::Reader;
 
 /// Two components are the same one when their files overlap at least this much (Jaccard).
 const MIN_SIMILARITY: f64 = 0.5;
@@ -17,7 +19,7 @@ pub struct Previous {
 }
 
 impl Previous {
-    pub fn load(reader: &Reader) -> graph::Result<Self> {
+    pub fn load(reader: &Reader) -> Result<Self> {
         let mut components = Vec::new();
         let mut pending = reader.components(None)?;
         while let Some(component) = pending.pop() {
@@ -69,8 +71,13 @@ pub struct Candidate<'a> {
 }
 
 /// One id per candidate: the id of the best-overlapping old component, or a new id above every
-/// old one. Each old id is given out at most once, to its best claimant.
-pub fn assign_ids(candidates: &[Candidate], previous: &Previous) -> Vec<ComponentId> {
+/// old and reserved one. Each old id is given out at most once, to its best claimant; reserved
+/// ids belong to components this run keeps, so they are never given out.
+pub fn assign_ids(
+    candidates: &[Candidate],
+    previous: &Previous,
+    reserved: &HashSet<ComponentId>,
+) -> Vec<ComponentId> {
     let chains = previous.chains();
     let old_level: HashMap<ComponentId, u32> = previous
         .components
@@ -92,7 +99,10 @@ pub fn assign_ids(candidates: &[Candidate], previous: &Previous) -> Vec<Componen
                 *overlap.entry(*id).or_default() += 1;
             }
         }
-        for (old, shared) in overlap {
+        for (old, shared) in overlap
+            .into_iter()
+            .filter(|(old, _)| !reserved.contains(old))
+        {
             let union = candidate.paths.len() + old_size[&old] - shared;
             let similarity = shared as f64 / union as f64;
             if similarity >= MIN_SIMILARITY {
@@ -109,13 +119,14 @@ pub fn assign_ids(candidates: &[Candidate], previous: &Previous) -> Vec<Componen
     });
 
     let mut assigned: Vec<Option<ComponentId>> = vec![None; candidates.len()];
-    let mut taken = std::collections::HashSet::new();
+    let mut taken = HashSet::new();
     for (_, _, old, index) in offers {
         if assigned[index].is_none() && taken.insert(old) {
             assigned[index] = Some(old);
         }
     }
-    let mut next_id = previous.max_id();
+    let highest_reserved = reserved.iter().map(|id| id.0).max().unwrap_or(0);
+    let mut next_id = previous.max_id().max(highest_reserved);
     assigned
         .into_iter()
         .map(|id| {
@@ -125,4 +136,47 @@ pub fn assign_ids(candidates: &[Candidate], previous: &Previous) -> Vec<Componen
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::id::ContentHash;
+
+    fn component(id: i64, level: u32) -> Component {
+        Component {
+            id: ComponentId(id),
+            parent: None,
+            level,
+            name: String::new(),
+            member_hash: ContentHash::of_bytes(b""),
+            stale: false,
+        }
+    }
+
+    #[test]
+    fn reserved_ids_are_never_reused_and_new_ids_go_above_them() {
+        let previous = Previous {
+            components: vec![component(1, 0), component(2, 0)],
+            file_components: vec![
+                ("a.rs".to_string(), ComponentId(1)),
+                ("b.rs".to_string(), ComponentId(2)),
+            ],
+        };
+        let candidates = [
+            Candidate {
+                level: 0,
+                paths: vec!["a.rs"],
+            },
+            Candidate {
+                level: 0,
+                paths: vec!["b.rs"],
+            },
+        ];
+        let reserved = HashSet::from([ComponentId(2), ComponentId(40)]);
+
+        let ids = assign_ids(&candidates, &previous, &reserved);
+
+        assert_eq!(ids, [ComponentId(1), ComponentId(41)]);
+    }
 }

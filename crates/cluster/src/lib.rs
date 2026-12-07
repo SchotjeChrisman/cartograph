@@ -4,16 +4,13 @@
 //! thin edges that read the graph file and store the result.
 
 mod hierarchy;
-mod identity;
 mod leiden;
-mod staleness;
 mod tree;
 mod weighted;
 
 use graph::{FileLink, FileRow, FileStatus, Reader, Writer};
 
-pub use identity::Previous;
-pub use staleness::{Staleness, check_staleness};
+pub use graph::{Previous, Staleness};
 pub use tree::Tree;
 
 /// Resolutions for system, subsystem and component, coarsest first.
@@ -46,6 +43,11 @@ impl Default for Config {
 pub(crate) fn is_clustered(file: &FileRow, config: &Config) -> bool {
     let excluded_by_tag = file.tags.vendored || file.tags.generated;
     file.status == FileStatus::Parsed && (config.include_vendored || !excluded_by_tag)
+}
+
+/// Compares the stored components with the files clustering would put in them now.
+pub fn check_staleness(files: &[FileRow], previous: &Previous, config: &Config) -> Staleness {
+    graph::check_staleness(files, previous, |file| is_clustered(file, config))
 }
 
 /// Builds the component tree for `files` (in path order), reusing ids from `previous`.

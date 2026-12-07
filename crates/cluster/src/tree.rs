@@ -1,11 +1,10 @@
 //! Turns clusters of files into stored components: ids, names and member hashes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use graph::{Component, ComponentId, ContentHash, FileRow};
+use graph::{Candidate, Component, ComponentId, FileRow, Previous, assign_ids, member_hash};
 
 use crate::hierarchy::{Cluster, directory_of};
-use crate::identity::{Candidate, Previous, assign_ids};
 
 /// The component tree and which component each clustered file sits in; exactly what
 /// [`graph::Writer::replace_components`] stores.
@@ -38,7 +37,7 @@ pub fn build(files: &[&FileRow], clusters: &[Cluster], previous: &Previous) -> T
                 .collect(),
         })
         .collect();
-    let ids = assign_ids(&candidates, previous);
+    let ids = assign_ids(&candidates, previous, &HashSet::new());
     let names = sibling_names(files, &drafts);
 
     let components = drafts
@@ -87,20 +86,6 @@ fn flatten<'a>(
         });
         flatten(&cluster.children, Some(index), level + 1, drafts);
     }
-}
-
-/// Hash of a component's files and their contents, so any change to a member changes it.
-/// Files must come in path order.
-pub fn member_hash<'a>(files: impl Iterator<Item = &'a FileRow>) -> ContentHash {
-    let mut hasher = blake3::Hasher::new();
-    for file in files {
-        hasher.update(file.path.as_bytes());
-        hasher.update(&[0]);
-        if let Some(hash) = &file.content_hash {
-            hasher.update(hash.as_bytes());
-        }
-    }
-    ContentHash::from_slice(hasher.finalize().as_bytes()).expect("blake3 gives 32 bytes")
 }
 
 /// Names that match what developers see in the tree, made unique among siblings.
