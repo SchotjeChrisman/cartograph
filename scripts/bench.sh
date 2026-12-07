@@ -21,7 +21,7 @@ concurrent=${CONCURRENT:-30}
 symbol=${QUERY_SYMBOL:-kmalloc}
 map_port=${MAP_PORT:-18787}
 scratch=${SCRATCH:-/dev/shm/cartograph-bench}
-stages=${STAGES:-index incremental latency concurrent cluster map}
+stages=${STAGES:-index incremental latency concurrent map}
 poll_interval=0.1
 backups=$scratch/backups
 cartograph=("$bin" --root "$corpus")
@@ -140,13 +140,6 @@ stage_concurrent() {
   report "  indexing-in-progress note" "$(grep -l 'indexing in progress' "$scratch"/concurrent-*.out | wc -l) processes"
   report "  errors" "$(grep -l '^error' "$scratch"/concurrent-*.out | wc -l) processes"
   rm -f "$scratch"/concurrent-*.out
-}
-
-stage_cluster() {
-  read -r seconds peak < <(measure "${cartograph[@]}" cluster)
-  report "cluster wall" "${seconds}s"
-  report "cluster peak RSS" "${peak} MiB"
-  report "  output" "$(cat "$scratch/last.out")"
 }
 
 http_get_ms() {

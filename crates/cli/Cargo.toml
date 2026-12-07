@@ -8,7 +8,6 @@ publish.workspace = true
 graph.workspace = true
 languages.workspace = true
 index.workspace = true
-cluster.workspace = true
 query.workspace = true
 describe.workspace = true
 map.workspace = true

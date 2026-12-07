@@ -1,5 +1,6 @@
 mod common;
 mod describe;
+mod fake_claude;
 mod hook;
 mod install;
 mod map;

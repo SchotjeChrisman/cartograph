@@ -8,7 +8,6 @@ mod hook;
 mod install;
 mod mcp;
 mod orientation;
-mod stale_components;
 mod update;
 mod workspace;
 
@@ -46,11 +45,6 @@ fn run(cli: Cli) -> Result<()> {
             cli.json,
         )?),
         Command::Describe(args) => print(&commands::describe::run(
-            &workspace::graph_root(explicit)?,
-            args,
-            cli.json,
-        )?),
-        Command::Cluster(args) => print(&commands::cluster::run(
             &workspace::graph_root(explicit)?,
             args,
             cli.json,

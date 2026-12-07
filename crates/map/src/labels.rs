@@ -15,7 +15,7 @@ pub struct Labels {
 }
 
 impl Labels {
-    /// Code changed since the component was clustered, or since its description was written.
+    /// Code changed since the component was mapped, or since its description was written.
     pub fn is_stale(&self, component: &Component) -> bool {
         component.stale || self.description_stale
     }

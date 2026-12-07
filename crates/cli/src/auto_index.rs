@@ -163,12 +163,9 @@ fn reindex_if_claimed(root: &Path, dir: &GraphDir, changes: &[Change]) -> Result
             let outcome = index_directory(root, &IndexOptions::default());
             finish(&mut writer, &key, &owner, &outcome)?;
             match outcome {
-                Ok(_) => {
-                    crate::stale_components::mark(dir, &mut writer)?;
-                    Ok(Staleness::Reindexed {
-                        files: changes.len(),
-                    })
-                }
+                Ok(_) => Ok(Staleness::Reindexed {
+                    files: changes.len(),
+                }),
                 Err(index::Error::Graph(graph::Error::IndexerLockHeld)) => Ok(stale(changes)),
                 Err(error) => Err(error.into()),
             }

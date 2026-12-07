@@ -1,4 +1,4 @@
-//! Reading the file inventory: what the indexer compares hashes against and what cluster groups.
+//! Reading the file inventory: what the indexer compares hashes against and what the map places.
 
 use serde::Serialize;
 
@@ -34,7 +34,7 @@ impl FileRow {
     }
 }
 
-/// How many non-containment edges run from one file to another; the input to clustering.
+/// How many non-containment edges run from one file to another; the map draws arrows from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileLink {
     pub from_file: i64,

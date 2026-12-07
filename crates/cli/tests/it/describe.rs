@@ -1,94 +1,13 @@
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Output;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::common::{TestDir, command, indexed_project};
+use crate::fake_claude::{calls, describe, failing_claude, fake_claude};
 
-const PASS_ONE: &str = "into the systems a developer would name";
 /// How long a background run may take before a test gives up on it.
 const RUN_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// A `claude` that answers like `claude -p --output-format json`: pass 1 splits the Rust fixture
-/// into App and Core, pass 2 gives each one part. Every call is logged to `calls.log`.
-fn fake_claude(test: &str) -> TestDir {
-    let bin = TestDir::executable(&format!("fake-claude-{test}"));
-    let result = |reply: Value| {
-        json!({"type": "result", "subtype": "success", "is_error": false,
-               "result": reply.to_string(), "total_cost_usd": 0.01})
-        .to_string()
-    };
-    let system = |name: &str, pattern: &str| json!({"name": name, "description": format!("{name} code."), "tags": ["t"], "patterns": [pattern]});
-    let one_part = |pattern: &str| {
-        result(json!({"description": "Mapped.", "tags": ["t"], "parts": [
-            {"name": "All of it", "description": "Everything.", "tags": ["t"], "patterns": [pattern]}
-        ]}))
-    };
-    bin.write(
-        "pass1.json",
-        &result(json!({"systems": [
-            system("App", "crates/app/"),
-            system("Core", "crates/core_lib/"),
-        ]})),
-    );
-    bin.write("app.json", &one_part("crates/app/"));
-    bin.write("core.json", &one_part("crates/core_lib/"));
-    write_script(
-        &bin,
-        &format!(
-            "prompt=$(cat)\n\
-             here=$(dirname \"$0\")\n\
-             echo call >> \"$here/calls.log\"\n\
-             case \"$prompt\" in\n\
-             *\"{PASS_ONE}\"*) cat \"$here/pass1.json\" ;;\n\
-             *\"System: App\"*) cat \"$here/app.json\" ;;\n\
-             *\"System: Core\"*) cat \"$here/core.json\" ;;\n\
-             *) echo '{{\"subtype\":\"error_during_execution\",\"is_error\":true,\"result\":null}}' ;;\n\
-             esac\n"
-        ),
-    );
-    bin
-}
-
-/// A `claude` whose every session ends without a reply.
-fn failing_claude(test: &str) -> TestDir {
-    let bin = TestDir::executable(&format!("failing-claude-{test}"));
-    write_script(
-        &bin,
-        "cat > /dev/null\n\
-         echo call >> \"$(dirname \"$0\")/calls.log\"\n\
-         echo '{\"subtype\":\"error_during_execution\",\"is_error\":true,\"result\":null,\"total_cost_usd\":0.02}'\n",
-    );
-    bin
-}
-
-fn write_script(bin: &TestDir, body: &str) {
-    bin.write("claude", &format!("#!/bin/sh\n{body}"));
-    let path = bin.path().join("claude");
-    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&path, permissions).unwrap();
-}
-
-fn calls(bin: &TestDir) -> usize {
-    std::fs::read_to_string(bin.path().join("calls.log")).map_or(0, |log| log.lines().count())
-}
-
-fn describe(bin: &TestDir, dir: &Path, args: &[&str]) -> Output {
-    let path = format!(
-        "{}:{}",
-        bin.path().display(),
-        std::env::var("PATH").unwrap()
-    );
-    command(dir)
-        .env("PATH", path)
-        .arg("describe")
-        .args(args)
-        .output()
-        .unwrap()
-}
 
 fn status(bin: &TestDir, dir: &Path) -> Value {
     let output = describe(bin, dir, &["--status", "--json"]);

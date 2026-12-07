@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use graph::{GraphDir, Writer};
 use index::{IndexOptions, IndexReport, index_directory};
 use serde_json::json;
 
@@ -8,8 +7,6 @@ use crate::Result;
 
 pub fn run(root: &Path, as_json: bool) -> Result<String> {
     let report = index_directory(root, &IndexOptions::default())?;
-    let dir = GraphDir::of_root(root);
-    crate::stale_components::mark(&dir, &mut Writer::open(&dir)?)?;
     Ok(if as_json {
         serde_json::to_string(&to_json(&report))?
     } else {

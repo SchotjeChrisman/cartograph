@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::common::{TestDir, indexed_project, ok, run};
+use crate::fake_claude::mapped_project;
 
 #[test]
 fn index_reports_and_a_second_run_changes_nothing() {
@@ -67,12 +68,13 @@ fn a_small_budget_cuts_the_answer_and_the_footer_command_runs_as_printed() {
 }
 
 #[test]
-fn cluster_makes_overview_show_components() {
-    let project = indexed_project("cluster");
-    let clustered = ok(project.path(), &["cluster"]);
-    assert!(clustered.starts_with("clustered "), "{clustered}");
+fn mapping_makes_overview_show_the_systems() {
+    let project = mapped_project("mapped");
     let overview = ok(project.path(), &["overview"]);
-    assert!(overview.lines().count() > 1, "{overview}");
+    assert!(
+        overview.contains("App") && overview.contains("Core"),
+        "{overview}"
+    );
 }
 
 #[test]

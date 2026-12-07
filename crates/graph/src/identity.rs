@@ -14,7 +14,7 @@ const MIN_SIMILARITY: f64 = 0.5;
 #[derive(Debug, Clone, Default)]
 pub struct Previous {
     pub components: Vec<Component>,
-    /// Each clustered file and the deepest component it was assigned to.
+    /// Each mapped file and the deepest component it was assigned to.
     pub file_components: Vec<(String, ComponentId)>,
 }
 

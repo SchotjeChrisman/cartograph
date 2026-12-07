@@ -3,7 +3,8 @@ use std::net::{TcpListener, TcpStream};
 use std::process::Child;
 use std::time::{Duration, Instant};
 
-use crate::common::{TestDir, add_function, command, indexed_project, ok};
+use crate::common::{TestDir, add_function, command, ok};
+use crate::fake_claude::mapped_project;
 
 struct KillOnDrop(Child);
 
@@ -33,8 +34,7 @@ fn get(port: u16, path: &str) -> Option<String> {
 
 #[test]
 fn map_serves_the_frontend_until_killed() {
-    let project = indexed_project("map");
-    ok(project.path(), &["cluster"]);
+    let project = mapped_project("map");
     let port = free_port();
     let server = KillOnDrop(
         command(project.path())
@@ -59,8 +59,7 @@ fn map_serves_the_frontend_until_killed() {
 
 #[test]
 fn editing_code_greys_out_the_components_that_hold_it() {
-    let project = indexed_project("map-stale");
-    ok(project.path(), &["cluster"]);
+    let project = mapped_project("map-stale");
     let port = free_port();
     let level = |project: &TestDir| {
         let server = KillOnDrop(

@@ -36,8 +36,6 @@ pub enum Command {
     Index,
     /// Map the project with an agent that reads the code: systems, parts and their descriptions.
     Describe(DescribeArgs),
-    /// Group files into the system > subsystem > component > file tree.
-    Cluster(ClusterArgs),
     /// Serve the interactive map until interrupted.
     Map(MapArgs),
     /// Serve the query tools to an MCP client over stdio.
@@ -184,13 +182,6 @@ impl AgentChoice {
             AgentChoice::Codex => "codex",
         }
     }
-}
-
-#[derive(Args)]
-pub struct ClusterArgs {
-    /// Put vendored and generated files into components too.
-    #[arg(long)]
-    pub include_vendored: bool,
 }
 
 #[derive(Args)]

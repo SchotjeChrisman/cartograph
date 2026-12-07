@@ -1,4 +1,4 @@
-//! Components and their descriptions: written by cluster and describe, read by everyone.
+//! Components and their descriptions: written by describe's mapper, read by everyone.
 
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
@@ -9,7 +9,7 @@ use crate::store::{Reader, UnixSeconds, Writer};
 
 const TAG_SEPARATOR: char = '\n';
 
-/// Identity of a component. Cluster keeps it stable across runs by member overlap.
+/// Identity of a component. The mapper keeps it stable across runs by member overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct ComponentId(pub i64);

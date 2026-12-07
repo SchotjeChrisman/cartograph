@@ -8,11 +8,10 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-# Internal crates; dependencies point one way: cli -> query/describe/map/cluster/index -> languages -> graph.
+# Internal crates; dependencies point one way: cli -> query/describe/map/index -> languages -> graph.
 graph = { path = "crates/graph" }
 languages = { path = "crates/languages" }
 index = { path = "crates/index" }
-cluster = { path = "crates/cluster" }
 query = { path = "crates/query" }
 describe = { path = "crates/describe" }
 map = { path = "crates/map" }
