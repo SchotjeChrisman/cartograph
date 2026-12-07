@@ -228,6 +228,45 @@ fn a_first_map_splits_the_project_and_maps_every_system() {
 }
 
 #[test]
+fn a_first_map_replaces_the_tree_an_older_build_clustered() {
+    let (_scratch, dir) = project("legacy");
+    let folder_tree = |id, parent: Option<i64>, name: &str| Component {
+        id: ComponentId(id),
+        parent: parent.map(ComponentId),
+        level: u32::from(parent.is_some()),
+        name: name.to_string(),
+        member_hash: ContentHash::of_bytes(name.as_bytes()),
+        stale: false,
+    };
+    Writer::open(&dir)
+        .unwrap()
+        .replace_components(
+            &[
+                folder_tree(1, None, "crates"),
+                folder_tree(2, Some(1), "crates #2"),
+            ],
+            &PROJECT.map(|path| (path.to_string(), ComponentId(2))),
+        )
+        .unwrap();
+
+    ran(mapper(&first_map_agent(), &dir, 20.0).run().unwrap());
+
+    let reader = Reader::open(&dir).unwrap();
+    let names: Vec<String> = reader
+        .components(None)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(names, ["Engine", "Store"]);
+    assert!(reader.component(ComponentId(2)).unwrap().is_none());
+    assert_eq!(
+        component_of(&reader, "store/db.rs"),
+        Some(by_name(&reader, "Db").id)
+    );
+}
+
+#[test]
 fn a_remap_sends_only_stale_parts_and_unplaced_files_and_keeps_ids_and_texts() {
     let (_scratch, dir) = project("remap");
     map_once(&dir);

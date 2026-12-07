@@ -275,6 +275,9 @@ impl Run<'_> {
                 }
             }
         }
+        if state.entries.is_empty() {
+            self.remove_unmapped_tree(state)?;
+        }
         self.save(None, &Subtree::default(), Some(entries))?;
         let owners = owner_index(entries);
         let owner_of = |id: ComponentId| entries.iter().position(|entry| entry.component() == id);
@@ -292,6 +295,19 @@ impl Run<'_> {
                 Some(plan_description(id, &plan, now)),
             );
             self.save(None, &subtree, None)?;
+        }
+        Ok(())
+    }
+
+    /// Before the first split is stored, every component comes from an older build's folder
+    /// clustering; the agent's systems replace that tree rather than sit beside it.
+    fn remove_unmapped_tree(&self, state: &MapState) -> Result<()> {
+        let roots = state
+            .components
+            .iter()
+            .filter(|component| component.parent.is_none());
+        for root in roots {
+            self.save(Some(root.id), &Subtree::default(), None)?;
         }
         Ok(())
     }
