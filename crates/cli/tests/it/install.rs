@@ -27,13 +27,25 @@ fn registers_the_server_and_snippet_in_the_project_only() {
     let instructions = project.read("CLAUDE.md");
     assert!(instructions.starts_with("# Mine\n") && instructions.contains("`overview`"));
 
-    let before = (project.read(".mcp.json"), project.read("CLAUDE.md"));
-    ok(project.path(), &["install"]);
-    assert_eq!(
-        before,
-        (project.read(".mcp.json"), project.read("CLAUDE.md"))
+    let settings: Value = serde_json::from_str(&project.read(".claude/settings.json")).unwrap();
+    let session_start = &settings["hooks"]["SessionStart"][0];
+    assert_eq!(session_start["matcher"], "startup");
+    assert!(
+        session_start["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with(" describe --background --cooldown")
     );
-    assert_eq!(names(&project), [".mcp.json", "CLAUDE.md"]);
+    assert!(
+        settings["hooks"].get("PreToolUse").is_none(),
+        "the strict hook stays opt-in"
+    );
+
+    let files = [".mcp.json", "CLAUDE.md", ".claude/settings.json"];
+    let before = files.map(|file| project.read(file));
+    ok(project.path(), &["install"]);
+    assert_eq!(before, files.map(|file| project.read(file)));
+    assert_eq!(names(&project), [".claude", ".mcp.json", "CLAUDE.md"]);
 }
 
 #[test]
@@ -49,7 +61,7 @@ fn writes_only_where_the_flags_point_and_the_hook_is_opt_in() {
             "docs/AGENTS.md",
         ],
     );
-    assert_eq!(names(&project), ["cfg", "docs"]);
+    assert_eq!(names(&project), [".claude", "cfg", "docs"]);
     assert!(!project.read("cfg/mcp.json").contains("PreToolUse"));
 
     ok(

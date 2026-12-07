@@ -1,6 +1,7 @@
 //! `cartograph install`: writes the MCP registration and the agent instructions into the files
-//! it is given, or into the project's own `.mcp.json` and `CLAUDE.md`. It never touches a file
-//! outside what the flags and the project name.
+//! it is given, or into the project's own `.mcp.json` and `CLAUDE.md`, and the SessionStart hook
+//! that maps in the background into the project's `.claude/settings.json`. It never touches a
+//! file outside what the flags and the project name.
 
 mod codex_config;
 mod hook_settings;
@@ -17,6 +18,7 @@ use crate::args::InstallArgs;
 
 const DEFAULT_MCP_CONFIG: &str = ".mcp.json";
 const DEFAULT_INSTRUCTIONS: &str = "CLAUDE.md";
+const PROJECT_SETTINGS: &str = ".claude/settings.json";
 
 pub fn run(project: &Path, args: &InstallArgs) -> Result<String> {
     let mcp_path = args
@@ -33,7 +35,10 @@ pub fn run(project: &Path, args: &InstallArgs) -> Result<String> {
     let current = read_text(&instructions_path)?;
     ensure_parent(&instructions_path)?;
     std::fs::write(&instructions_path, instructions::with_snippet(&current))?;
-    let mut written = vec![mcp_path, instructions_path];
+    let settings_path = project.join(PROJECT_SETTINGS);
+    let settings = hook_settings::with_mapping_hook(read_json_object(&settings_path)?, project)?;
+    write_json(&settings_path, &settings)?;
+    let mut written = vec![mcp_path, instructions_path, settings_path];
 
     if let Some(settings_path) = &args.strict_hook_settings {
         let settings = hook_settings::with_strict_hook(read_json_object(settings_path)?, project)?;
