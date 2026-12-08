@@ -108,8 +108,7 @@ class GridPlacer {
   }
 
   /** The cheapest free cell within `reach` of a placed neighbour, widening the search while all of them are taken. */
-  bestCell(linkedTo, reach = REACH) {
-    const routes = this.placedRoutes();
+  bestCell(linkedTo, routes, reach = REACH) {
     let best = null;
     let bestCost = Infinity;
     const seen = new Set();
@@ -126,17 +125,15 @@ class GridPlacer {
         }
       }
     }
-    return best ?? this.bestCell(linkedTo, reach * 2);
+    return best ?? this.bestCell(linkedTo, routes, reach * 2);
   }
 
-  placeAll(ids) {
-    const remaining = new Set(ids);
-    while (remaining.size > 0) {
-      const id = this.nextCard(remaining);
-      remaining.delete(id);
-      const linkedTo = this.placedNeighbours(id);
-      this.put(id, linkedTo.length === 0 ? this.startCell() : this.bestCell(linkedTo));
-    }
+  /** Places the next of the `remaining` cards and takes it out of the set. */
+  placeNext(remaining) {
+    const id = this.nextCard(remaining);
+    remaining.delete(id);
+    const linkedTo = this.placedNeighbours(id);
+    this.put(id, linkedTo.length === 0 ? this.startCell() : this.bestCell(linkedTo, this.placedRoutes()));
   }
 }
 
@@ -147,35 +144,73 @@ function cardsCrossed(route, from, to, boxes) {
 }
 
 /**
+ * One level's layout worked out a card at a time, so an engine that may only run briefly per call
+ * can spread the work over several calls. `run` places cards until it is done or `shouldStop()`
+ * says so; `result()` is what `layout` returns.
+ */
+export class LayoutJob {
+  constructor(boxes, links, size) {
+    this.size = size;
+    this.ids = boxes.map((box) => box.id).sort(byId);
+    this.neighbours = neighbourSets(this.ids, links);
+    this.placer = new GridPlacer(this.neighbours, size);
+    this.remaining = new Set(this.ids.filter((id) => this.neighbours.get(id).size > 0));
+    this.total = this.remaining.size;
+  }
+
+  get isDone() {
+    return this.remaining.size === 0;
+  }
+
+  get placedCount() {
+    return this.total - this.remaining.size;
+  }
+
+  /** Places at least one card, then more until done or `shouldStop()`; returns whether it is done. */
+  run(shouldStop = () => false) {
+    do {
+      if (this.isDone) break;
+      this.placer.placeNext(this.remaining);
+    } while (!shouldStop());
+    return this.isDone;
+  }
+
+  /** `{ positions: Map<id, {x, y, width, height}>, width, height }`, once done. */
+  result() {
+    if (!this.isDone) throw new Error("LayoutJob.result() before the job is done");
+    const { placer, size } = this;
+    const cells = [...placer.cells.values()];
+    const firstColumn = Math.min(0, ...cells.map((cell) => cell.column));
+    const firstRow = Math.min(0, ...cells.map((cell) => cell.row));
+    // Room above the first row for the bows between its cards.
+    const top = MARGIN + GAP[DOWN] * BOW;
+    const positions = new Map();
+    for (const [id, cell] of placer.cells) {
+      positions.set(id, { x: MARGIN + (cell.column - firstColumn) * placer.pitch.x, y: top + (cell.row - firstRow) * placer.pitch.y, ...size });
+    }
+    const looseTop = Math.max(top - GAP[DOWN], ...[...positions.values()].map((box) => box.y + box.height)) + GAP[DOWN];
+    this.ids.filter((id) => this.neighbours.get(id).size === 0).forEach((id, index) => {
+      const column = index % LOOSE_PER_ROW;
+      const row = Math.floor(index / LOOSE_PER_ROW);
+      positions.set(id, { x: MARGIN + column * placer.pitch.x, y: looseTop + row * placer.pitch.y, ...size });
+    });
+    const placed = [...positions.values()];
+    return {
+      positions,
+      width: Math.max(0, ...placed.map((box) => box.x + box.width)) + MARGIN,
+      height: Math.max(0, ...placed.map((box) => box.y + box.height)) + MARGIN,
+    };
+  }
+}
+
+/**
  * `{ positions: Map<id, {x, y, width, height}>, width, height }` for `boxes` (anything with an
- * `id`) joined by `links` (`{ from, to }`), every card `size` (`{ width, height }`).
+ * `id`) joined by `links` (`{ from, to }`), every card `size` (`{ width, height }`), in one go.
  */
 export function layout(boxes, links, size) {
-  const ids = boxes.map((box) => box.id).sort(byId);
-  const neighbours = neighbourSets(ids, links);
-  const placer = new GridPlacer(neighbours, size);
-  placer.placeAll(ids.filter((id) => neighbours.get(id).size > 0));
-  const cells = [...placer.cells.values()];
-  const firstColumn = Math.min(0, ...cells.map((cell) => cell.column));
-  const firstRow = Math.min(0, ...cells.map((cell) => cell.row));
-  // Room above the first row for the bows between its cards.
-  const top = MARGIN + GAP[DOWN] * BOW;
-  const positions = new Map();
-  for (const [id, cell] of placer.cells) {
-    positions.set(id, { x: MARGIN + (cell.column - firstColumn) * placer.pitch.x, y: top + (cell.row - firstRow) * placer.pitch.y, ...size });
-  }
-  const looseTop = Math.max(top - GAP[DOWN], ...[...positions.values()].map((box) => box.y + box.height)) + GAP[DOWN];
-  ids.filter((id) => neighbours.get(id).size === 0).forEach((id, index) => {
-    const column = index % LOOSE_PER_ROW;
-    const row = Math.floor(index / LOOSE_PER_ROW);
-    positions.set(id, { x: MARGIN + column * placer.pitch.x, y: looseTop + row * placer.pitch.y, ...size });
-  });
-  const placed = [...positions.values()];
-  return {
-    positions,
-    width: Math.max(0, ...placed.map((box) => box.x + box.width)) + MARGIN,
-    height: Math.max(0, ...placed.map((box) => box.y + box.height)) + MARGIN,
-  };
+  const job = new LayoutJob(boxes, links, size);
+  job.run();
+  return job.result();
 }
 
 const centre = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });

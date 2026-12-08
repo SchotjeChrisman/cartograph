@@ -6,7 +6,8 @@ import { hc, theme } from "herdr";
 import { executable } from "./cli.js";
 import { GraphSource } from "./source.js";
 import { askPrompt, folderName } from "./model.js";
-import { layout, linkRoute, strokeWidth } from "./card-layout.js";
+import { linkRoute, strokeWidth } from "./card-layout.js";
+import { LevelLayouts } from "./level-layouts.js";
 import { DRAG_THRESHOLD, INITIAL_VIEWPORT, panBy, wheelZoomFactor, zoomAt } from "./viewport.js";
 import { button, commandLine, refreshButton, componentDetail, linksSection, notesBanner, staleMark, stateMessage } from "./parts.js";
 
@@ -58,8 +59,11 @@ export class FullView {
     this.path = [];
     this.sendResult = null;
     this.viewport = INITIAL_VIEWPORT;
-    /** Each loaded level's card placement, worked out once: placing a busy level takes a noticeable moment, and panning re-renders every frame. */
-    this.layouts = new WeakMap();
+    this.layouts = new LevelLayouts({
+      size: CARD_SIZE,
+      later: (cx, task) => cx.timer.after(0, task),
+      ready: (cx) => cx.notify(),
+    });
     /** The pointer's last window position while the sheet is dragged; null when no press is held. */
     this.dragFrom = null;
     /** Whether the held press has moved far enough to be a drag, so releasing it on a card does not open the card. */
@@ -177,13 +181,14 @@ export class FullView {
       .child(content);
   }
 
-  boxes(t, level) {
+  boxes(t, level, cx) {
     if (level.children.length === 0) {
       return v_flex().flex_1().min_w(0).h_full().bg(t.canvas).p(16).text_size(12).text_color(t.dim).child(`${this.current.name} has no sub-components; its key symbols are in the panel.`);
     }
     const { zoom, panX, panY } = this.viewport;
-    if (!this.layouts.has(level)) this.layouts.set(level, layout(level.children, level.links, CARD_SIZE));
-    const { positions, width, height } = this.layouts.get(level);
+    const placement = this.layouts.of(level, cx);
+    if (!placement) return v_flex().flex_1().min_w(0).h_full().bg(t.canvas).p(16).text_size(12).text_color(t.dim).child("Placing cards…");
+    const { positions, width, height } = placement;
     const sheet = div().absolute().left(panX).top(panY).w(width * zoom).h(height * zoom)
       .children(linkLayer(t, level.links, positions, { width, height }, zoom))
       .children(level.children.map((node) => {
@@ -233,7 +238,7 @@ export class FullView {
         .child(refreshButton(t, (_event, cx) => this.refresh(cx))))
       .when(Boolean(banner), (el) => el.child(banner))
       .child(h_flex().flex_1().min_h(0)
-        .child(problem ? v_flex().flex_1().min_w(0).h_full().bg(t.canvas).child(problem) : this.boxes(t, level))
+        .child(problem ? v_flex().flex_1().min_w(0).h_full().bg(t.canvas).child(problem) : this.boxes(t, level, cx))
         .when(!problem, (el) => el.child(this.panel(t, level, cx))));
   }
 }
