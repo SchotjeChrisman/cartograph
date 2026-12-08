@@ -112,6 +112,7 @@ export function overviewLevel(result) {
     ...readNotes(notes),
     parent: report.parent ? componentNode(report.parent) : null,
     children: report.components.map(componentNode),
+    links: report.links.map((link) => ({ from: link.from, to: link.to, count: link.edge_count })),
     keySymbols: report.key_symbols.map(symbolEntry),
     hiddenChildren: report.more?.remaining ?? 0,
   };

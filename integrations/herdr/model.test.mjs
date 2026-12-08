@@ -35,9 +35,10 @@ test("runs are classified: JSON, no graph, other failures, and a missing executa
 });
 
 test("an overview becomes a level with notes read", () => {
-  const level = overviewLevel(ready({ tool: "overview", parent: componentView({ id: 1, description }), components: [componentView({ id: 2 })], key_symbols: [nodeRef(1, "run")], more: { remaining: 4, exact: true, command: "x" } }, ["note: indexing in progress in another process; showing the last committed snapshot"]));
+  const level = overviewLevel(ready({ tool: "overview", parent: componentView({ id: 1, description }), components: [componentView({ id: 2 })], links: [{ from: 2, to: 3, edge_count: 4 }], key_symbols: [nodeRef(1, "run")], more: { remaining: 4, exact: true, command: "x" } }, ["note: indexing in progress in another process; showing the last committed snapshot"]));
   assert.equal(level.parent.name, "Engine");
   assert.deepEqual(level.children.map((child) => child.id), [2]);
+  assert.deepEqual(level.links, [{ from: 2, to: 3, count: 4 }]);
   assert.deepEqual(level.keySymbols, [{ shortId: "a1", kind: "function", name: "run", location: "a.rs:3" }]);
   assert.equal(level.hiddenChildren, 4);
   assert.equal(level.isIndexing, true);

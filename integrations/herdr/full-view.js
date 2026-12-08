@@ -1,16 +1,51 @@
 // The full-view flavour: one level of the map as boxes, a breadcrumb to go back up, and a detail
 // panel that can hand the component to the agent whose terminal sits beside this pane.
-import { div } from "gpui-kit";
+import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { hc, theme } from "herdr";
 import { executable } from "./cli.js";
 import { GraphSource } from "./source.js";
 import { askPrompt, folderName } from "./model.js";
+import { layout, linkRoute, strokeWidth } from "./card-layout.js";
 import { button, commandLine, refreshButton, componentDetail, linksSection, notesBanner, staleMark, stateMessage } from "./parts.js";
 
 const BOX_WIDTH = 240;
 const BOX_HEIGHT = 112;
 const PANEL_WIDTH = 340;
+const CARD_SIZE = { width: BOX_WIDTH, height: BOX_HEIGHT };
+
+/** A filled arrowhead whose tip is the route's end, pointing the way the route arrives. */
+function arrowHead(points, size) {
+  const [fromX, fromY, tipX, tipY] = points.slice(-4);
+  const length = Math.hypot(tipX - fromX, tipY - fromY) || 1;
+  const [dx, dy] = [(tipX - fromX) / length, (tipY - fromY) / length];
+  const [baseX, baseY] = [tipX - dx * size, tipY - dy * size];
+  const [sideX, sideY] = [(-dy * size) / 2, (dx * size) / 2];
+  return PathBuilder.fill().add_polygon([[tipX, tipY], [baseX + sideX, baseY + sideY], [baseX - sideX, baseY - sideY]], true).build();
+}
+
+function linkPath(route, width) {
+  const [x1, y1, ...rest] = route.points;
+  const path = PathBuilder.stroke(width).move_to(x1, y1);
+  if (route.isCurve) {
+    const [c1x, c1y, c2x, c2y, x2, y2] = rest;
+    return path.cubic_bezier_to(x2, y2, c1x, c1y, c2x, c2y).build();
+  }
+  for (let index = 0; index < rest.length; index += 2) path.line_to(rest[index], rest[index + 1]);
+  return path.build();
+}
+
+/** Every link of the level as one painted layer over the whole sheet, under the cards. */
+function linkLayer(t, links, positions, size) {
+  const boxes = [...positions.values()];
+  const maxCount = Math.max(1, ...links.map((link) => link.count));
+  const layer = (path) => window.paint_path(path, t.muted).absolute().top(0).left(0).w(size.width).h(size.height);
+  return links.filter((link) => positions.has(link.from) && positions.has(link.to)).flatMap((link) => {
+    const width = strokeWidth(link.count, maxCount);
+    const route = linkRoute(positions.get(link.from), positions.get(link.to), boxes);
+    return [layer(linkPath(route, width)), layer(arrowHead(route.points, 6 + width))];
+  });
+}
 
 export class FullView {
   init(props) {
@@ -86,9 +121,16 @@ export class FullView {
     if (level.children.length === 0) {
       return div().p(16).text_size(12).text_color(t.dim).child(`${this.current.name} has no sub-components; its key symbols are in the panel.`);
     }
-    return v_flex().gap(10).p(16)
-      .child(h_flex().flex_wrap().gap(12).children(level.children.map((node) => this.componentBox(t, node))))
-      .when(level.hiddenChildren > 0, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${level.hiddenChildren} more not shown`)));
+    const { positions, width, height } = layout(level.children, level.links, CARD_SIZE);
+    const sheet = div().relative().flex_none().w(width).h(height)
+      .children(linkLayer(t, level.links, positions, { width, height }))
+      .children(level.children.map((node) => {
+        const position = positions.get(node.id);
+        return this.componentBox(t, node).absolute().left(position.x).top(position.y);
+      }));
+    return v_flex().gap(10).pb(16)
+      .child(sheet)
+      .when(level.hiddenChildren > 0, (el) => el.child(div().px(16).text_size(11).text_color(t.dim).child(`${level.hiddenChildren} more not shown`)));
   }
 
   askControls(t, node) {
@@ -128,7 +170,7 @@ export class FullView {
         .child(refreshButton(t, (_event, cx) => this.refresh(cx))))
       .when(Boolean(banner), (el) => el.child(banner))
       .child(h_flex().flex_1().min_h(0)
-        .child(v_flex().id("boxes").flex_1().min_w(0).h_full().overflow_y_scrollbar().bg(t.canvas).child(problem ?? this.boxes(t, level)))
+        .child(v_flex().id("boxes").flex_1().min_w(0).h_full().overflow_scrollbar().bg(t.canvas).child(problem ?? this.boxes(t, level)))
         .when(!problem, (el) => el.child(this.panel(t, level, cx))));
   }
 }
