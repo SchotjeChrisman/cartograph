@@ -5,6 +5,8 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::id::ContentHash;
+use crate::kinds::EdgeKind;
+use crate::rows::count_column;
 use crate::store::{Reader, UnixSeconds, Writer};
 
 const TAG_SEPARATOR: char = '\n';
@@ -26,6 +28,14 @@ pub struct Component {
     pub member_hash: ContentHash,
     /// Set when a member file changed since the component was computed.
     pub stale: bool,
+}
+
+/// How many edges run from the code of one component to the code of another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ComponentLink {
+    pub from: ComponentId,
+    pub to: ComponentId,
+    pub edge_count: u64,
 }
 
 /// The model-written (or overridden) text for a component.
@@ -133,6 +143,40 @@ impl Reader {
         )?;
         let rows = statement.query_map([parent.map(|parent| parent.0)], component_from_row)?;
         rows.map(|row| row?).collect()
+    }
+
+    /// Edges between the subtrees of `parent`'s children, summed per ordered pair of children;
+    /// `None` links the top-level components. Containment and edges inside one child are left out.
+    pub fn component_links(&self, parent: Option<ComponentId>) -> Result<Vec<ComponentLink>> {
+        let mut statement = self.connection.prepare_cached(
+            "WITH RECURSIVE child_of(component, child) AS (
+                 SELECT id, id FROM components WHERE parent_id IS ?1
+                 UNION ALL
+                 SELECT components.id, child_of.child
+                 FROM components JOIN child_of ON components.parent_id = child_of.component
+             )
+             SELECT src_child.child, dst_child.child, count(*)
+             FROM edges JOIN nodes src_node ON src_node.id = edges.src
+                        JOIN nodes dst_node ON dst_node.id = edges.dst
+                        JOIN files src_file ON src_file.id = src_node.file_id
+                        JOIN files dst_file ON dst_file.id = dst_node.file_id
+                        JOIN child_of src_child ON src_child.component = src_file.component_id
+                        JOIN child_of dst_child ON dst_child.component = dst_file.component_id
+             WHERE edges.kind != ?2 AND src_child.child != dst_child.child
+             GROUP BY src_child.child, dst_child.child
+             ORDER BY src_child.child, dst_child.child",
+        )?;
+        let rows = statement.query_map(
+            params![parent.map(|parent| parent.0), EdgeKind::Contains.code()],
+            |row| {
+                Ok(ComponentLink {
+                    from: ComponentId(row.get(0)?),
+                    to: ComponentId(row.get(1)?),
+                    edge_count: count_column(row, 2)?,
+                })
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn component(&self, id: ComponentId) -> Result<Option<Component>> {

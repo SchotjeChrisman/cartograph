@@ -29,7 +29,7 @@ mod slice;
 mod store;
 mod subtree;
 
-pub use components::{Component, ComponentId, Description};
+pub use components::{Component, ComponentId, ComponentLink, Description};
 pub use csr::{Csr, Direction, Link, SliceEdge, Visit};
 pub use error::{Error, Result};
 pub use extraction_cache::{CachedExtraction, ExtractionCache};

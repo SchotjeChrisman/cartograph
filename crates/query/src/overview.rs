@@ -1,5 +1,7 @@
 //! `overview`: the components of the system, level by level, with the symbols to start from.
 
+use std::collections::HashSet;
+
 use graph::{Component, ComponentId, Query};
 
 use crate::budget::Fitter;
@@ -36,6 +38,14 @@ impl<S: Query + ComponentSource> Engine<'_, S> {
             |component| self.component_view(component),
             render::component_line,
         )?;
+        let listed: HashSet<ComponentId> =
+            components.iter().map(|view| view.component.id).collect();
+        let links = self
+            .source
+            .component_links(request.component)?
+            .into_iter()
+            .filter(|link| listed.contains(&link.from) && listed.contains(&link.to))
+            .collect();
         let consumed = request.page.after + components.len();
         let all_children_shown = consumed >= child_count;
         let key_symbols = match request.component {
@@ -53,6 +63,7 @@ impl<S: Query + ComponentSource> Engine<'_, S> {
             more: more(child_count.saturating_sub(consumed), true, next.command()),
             parent,
             components,
+            links,
             key_symbols,
         }))
     }

@@ -1,7 +1,8 @@
 //! The structured answer behind both the JSON output and the text renderer.
 
 use graph::{
-    Component, CoverageInputs, Description, Direction, EdgeKind, NodeInfo, PathStep, Provenance,
+    Component, ComponentLink, CoverageInputs, Description, Direction, EdgeKind, NodeInfo, PathStep,
+    Provenance,
 };
 use serde::Serialize;
 
@@ -128,6 +129,8 @@ pub struct OverviewReport {
     /// The component whose children are listed; `None` at the top level.
     pub parent: Option<ComponentView>,
     pub components: Vec<ComponentView>,
+    /// Edges between the listed components, for drawing them as links; not in the text output.
+    pub links: Vec<ComponentLink>,
     /// The most connected symbols under `parent`.
     pub key_symbols: Vec<NodeRef>,
     pub more: Option<More>,

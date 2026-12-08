@@ -361,3 +361,27 @@ fn a_failing_staleness_hook_fails_the_query() {
         .unwrap_err();
     assert!(error.to_string().contains("disk gone"));
 }
+
+#[test]
+fn overview_links_the_listed_components_by_edge_count() {
+    let fixture = fixture("overview_links");
+    let output = answer(
+        &fixture,
+        &Request::Overview(Overview {
+            component: Some(ComponentId(1)),
+            page: Page::default(),
+        }),
+    );
+
+    let Report::Overview(report) = output.report else {
+        panic!("expected an overview, got {:?}", output.report);
+    };
+    let links: Vec<(i64, i64, u64)> = report
+        .links
+        .iter()
+        .map(|link| (link.from.0, link.to.0, link.edge_count))
+        .collect();
+    // Core's run calls open and connect in Networking and open in Interface; Interface's draw
+    // calls open. main -> run stays inside Core.
+    assert_eq!(links, vec![(3, 2, 1), (4, 2, 2), (4, 3, 1)]);
+}
