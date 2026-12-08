@@ -1,6 +1,10 @@
 import Konva from "konva"
 import { useEffect, useRef } from "react"
-import { BOX_HEIGHT, BOX_WIDTH, arrowPoints, layout, strokeWidth } from "./layout.js"
+import { layout, linkRoute, strokeWidth } from "../../../../integrations/herdr/card-layout.js"
+
+const BOX_WIDTH = 240
+const BOX_HEIGHT = 120
+const CARD_SIZE = { width: BOX_WIDTH, height: BOX_HEIGHT }
 
 const ZOOM_STEP = 1.1
 
@@ -65,10 +69,13 @@ function drawBox(box, position, colors, selectedId, onOpen) {
 
 function drawArrows(arrows, positions, colors) {
   const maxCount = Math.max(1, ...arrows.map((arrow) => arrow.count))
+  const boxes = [...positions.values()]
   return arrows.map((arrow) => {
     const width = strokeWidth(arrow.count, maxCount)
+    const route = linkRoute(positions.get(arrow.from), positions.get(arrow.to), boxes)
     return new Konva.Arrow({
-      points: arrowPoints(positions.get(arrow.from), positions.get(arrow.to)),
+      points: route.points,
+      bezier: route.isCurve,
       stroke: colors.arrow,
       fill: colors.arrow,
       strokeWidth: width,
@@ -118,7 +125,7 @@ export function Canvas({ boxes, arrows, selectedId, onOpen }) {
   useEffect(() => {
     const instance = stage.current
     const colors = palette()
-    const { positions, width } = layout(boxes, arrows)
+    const { positions, width } = layout(boxes, arrows, CARD_SIZE)
     const content = new Konva.Layer()
     content.add(...drawArrows(arrows, positions, colors))
     for (const box of boxes) content.add(drawBox(box, positions.get(box.id), colors, selectedId, onOpen))
