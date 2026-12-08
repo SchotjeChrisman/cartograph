@@ -1,9 +1,9 @@
 // Where the cards of one map level go and how their links run. Pure: no drawing, so the herdr full
 // view and the served map (crates/map/frontend bundles this file) place cards the same way.
 //
-// Cards that all link to each other share a line. A card linked to just one card of a line starts
-// a new line on the other axis from that card, so every step into a branch turns a corner. Links
-// count in either direction. Cards without links sit in a grid below the rest.
+// Linked cards sit on a grid, each in the free cell nearest the cards it links to, so links stay
+// short; a cell whose links would run through a placed card, or that would sit on a placed link,
+// costs extra. Links count in either direction. Cards without links sit in a grid below the rest.
 
 const ACROSS = "across";
 const DOWN = "down";
@@ -13,13 +13,24 @@ const GAP = { [ACROSS]: 48, [DOWN]: 72 };
 const LOOSE_PER_ROW = 5;
 // How far a link between two cards of one line bows out of the line, as a share of the gap.
 const BOW = 0.8;
-// Branches of one card sit this many gaps apart, wider than cards in a line, so side-by-side
-// branches do not read as one line of related cards.
-const FAN_SPREAD = 2;
+// Rise of the shortest bow; each card a bow passes over adds as much again, up to the gap's share.
+const BOW_STEP = 18;
+// How far a link's end slides along a card's edge towards the other card, as a share of the
+// distance between their middles, and how close to a corner it may get.
+const PORT_LEAN = 0.3;
+const PORT_INSET = 16;
+// How many cells away from a placed neighbour a card may still go.
+const REACH = 3;
+// Cards are wider than tall, so a step across costs more than a step down.
+const ACROSS_STEP_COST = 1.4;
+// What one card a link runs through, or one link a card sits on, costs, in squared cells.
+const CROSSING_COST = 8;
 
 const turn = (axis) => (axis === ACROSS ? DOWN : ACROSS);
 const coordinate = (axis) => (axis === ACROSS ? "x" : "y");
 const extent = (axis) => (axis === ACROSS ? "width" : "height");
+const byId = (a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
+const cellKey = (cell) => `${cell.column},${cell.row}`;
 
 function neighbourSets(ids, links) {
   const neighbours = new Map(ids.map((id) => [id, new Set()]));
@@ -31,118 +42,108 @@ function neighbourSets(ids, links) {
   return neighbours;
 }
 
-/** Most linked first, then by id, so the same level always looks the same. */
-function strongestFirst(ids, neighbours) {
-  const byId = (a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
-  return [...ids].sort((a, b) => neighbours.get(b).size - neighbours.get(a).size || byId(a, b));
-}
-
-/** `seed` plus every unplaced card linked to all members so far, strongest first. */
-function growGroup(seed, ranked, neighbours, placed) {
-  const members = [...seed];
-  for (const id of ranked) {
-    if (placed.has(id) || members.includes(id)) continue;
-    if (members.every((member) => neighbours.get(member).has(id))) members.push(id);
+/** Places linked cards one at a time on a grid of cells, in cell units; `place` turns them into pixels. */
+class GridPlacer {
+  constructor(neighbours, size) {
+    this.neighbours = neighbours;
+    this.pitch = { x: size.width + GAP[ACROSS], y: size.height + GAP[DOWN] };
+    this.size = size;
+    this.cells = new Map();
+    this.boxes = new Map();
+    this.taken = new Set();
   }
-  return members;
-}
 
-/**
- * The first line of a tree. Two cards alone make a line only when `start` links to nothing else:
- * a hub's branches that do not link to each other all fan out from it instead, so none of them
- * looks like it shares the hub's line.
- */
-function rootGroup(start, ranked, neighbours, placed) {
-  const group = growGroup([start], ranked, neighbours, placed);
-  const isPairFromHub = group.length === 2 && [...neighbours.get(start)].some((id) => !placed.has(id) && !group.includes(id));
-  return isPairFromHub ? [start] : group;
-}
+  boxAt(cell) {
+    return { x: cell.column * this.pitch.x, y: cell.row * this.pitch.y, ...this.size };
+  }
 
-const card = (id) => ({ id, branches: [] });
+  put(id, cell) {
+    this.cells.set(id, cell);
+    this.boxes.set(id, this.boxAt(cell));
+    this.taken.add(cellKey(cell));
+  }
 
-/**
- * Lines of linked cards as trees: each root is a line across; each card's `branches` are lines on
- * the other axis that start from it. Breadth first, so a card linked into several lines joins the
- * one nearest the root.
- */
-export function buildLines(ids, links) {
-  const neighbours = neighbourSets(ids, links);
-  const ranked = strongestFirst(ids, neighbours);
-  const placed = new Set();
-  const roots = [];
-  for (const start of ranked) {
-    if (placed.has(start) || neighbours.get(start).size === 0) continue;
-    const rootIds = rootGroup(start, ranked, neighbours, placed);
-    for (const id of rootIds) placed.add(id);
-    const root = rootIds.map(card);
-    roots.push(root);
-    const queue = [...root];
-    while (queue.length > 0) {
-      const from = queue.shift();
-      for (const next of ranked) {
-        if (placed.has(next) || !neighbours.get(from.id).has(next)) continue;
-        const branchIds = growGroup([from.id, next], ranked, neighbours, placed).slice(1);
-        for (const id of branchIds) placed.add(id);
-        const branch = branchIds.map(card);
-        from.branches.push(branch);
-        queue.push(...branch);
+  placedNeighbours(id) {
+    return [...this.neighbours.get(id)].filter((other) => this.cells.has(other)).sort(byId);
+  }
+
+  /** The card with the most placed neighbours next, then the most linked, then by id. */
+  nextCard(remaining) {
+    const score = (id) => [this.placedNeighbours(id).length, this.neighbours.get(id).size];
+    return [...remaining].sort((a, b) => {
+      const [sa, sb] = [score(a), score(b)];
+      return sb[0] - sa[0] || sb[1] - sa[1] || byId(a, b);
+    })[0];
+  }
+
+  /** A card with nothing placed to link to starts a new cluster below the others. */
+  startCell() {
+    if (this.cells.size === 0) return { column: 0, row: 0 };
+    return { column: 0, row: Math.max(...[...this.cells.values()].map((cell) => cell.row)) + 2 };
+  }
+
+  /** Links already placed, as routes over the placed cards. */
+  placedRoutes() {
+    const placed = [...this.boxes.values()];
+    const routes = [];
+    for (const [id, others] of this.neighbours) {
+      for (const other of others) {
+        if (byId(id, other) < 0 && this.boxes.has(id) && this.boxes.has(other)) routes.push(linkRoute(this.boxes.get(id), this.boxes.get(other), placed));
       }
     }
+    return routes;
   }
-  return { roots, loose: ranked.filter((id) => !placed.has(id)) };
+
+  cost(cell, linkedTo, routes) {
+    const box = this.boxAt(cell);
+    const placed = [...this.boxes.values(), box];
+    let cost = 0;
+    for (const id of linkedTo) {
+      const other = this.cells.get(id);
+      cost += ACROSS_STEP_COST * (cell.column - other.column) ** 2 + (cell.row - other.row) ** 2;
+      cost += CROSSING_COST * cardsCrossed(linkRoute(box, this.boxes.get(id), placed), box, this.boxes.get(id), placed);
+    }
+    for (const route of routes) if (!route.isCurve && crossesAny(route.points, [box])) cost += CROSSING_COST;
+    return cost;
+  }
+
+  /** The cheapest free cell within `reach` of a placed neighbour, widening the search while all of them are taken. */
+  bestCell(linkedTo, reach = REACH) {
+    const routes = this.placedRoutes();
+    let best = null;
+    let bestCost = Infinity;
+    const seen = new Set();
+    for (const id of linkedTo) {
+      const around = this.cells.get(id);
+      for (let row = around.row - reach; row <= around.row + reach; row++) {
+        for (let column = around.column - reach; column <= around.column + reach; column++) {
+          const cell = { column, row };
+          const key = cellKey(cell);
+          if (this.taken.has(key) || seen.has(key)) continue;
+          seen.add(key);
+          const cost = this.cost(cell, linkedTo, routes);
+          if (cost < bestCost) [best, bestCost] = [cell, cost];
+        }
+      }
+    }
+    return best ?? this.bestCell(linkedTo, reach * 2);
+  }
+
+  placeAll(ids) {
+    const remaining = new Set(ids);
+    while (remaining.size > 0) {
+      const id = this.nextCard(remaining);
+      remaining.delete(id);
+      const linkedTo = this.placedNeighbours(id);
+      this.put(id, linkedTo.length === 0 ? this.startCell() : this.bestCell(linkedTo));
+    }
+  }
 }
 
-/**
- * Lays one tree out with no overlaps: a card's branches sit side by side along the card's own line,
- * so the card's slot in that line grows to fit them.
- */
-class TreePlacer {
-  constructor(size, positions) {
-    this.size = size;
-    this.positions = positions;
-    this.sizes = new Map();
-  }
-
-  /** `{ along, beside }`: room a card and its branches take along its line and across it. */
-  measureCard(node, axis) {
-    const known = this.sizes.get(node);
-    if (known) return known;
-    const lines = node.branches.map((line) => this.measureLine(line, turn(axis)));
-    const branchesAlong = lines.reduce((sum, line) => sum + line.beside, 0) + GAP[axis] * FAN_SPREAD * Math.max(0, lines.length - 1);
-    const deepest = Math.max(0, ...lines.map((line) => line.along));
-    const measured = {
-      along: Math.max(this.size[extent(axis)], branchesAlong),
-      beside: this.size[extent(turn(axis))] + (lines.length > 0 ? GAP[turn(axis)] + deepest : 0),
-    };
-    this.sizes.set(node, measured);
-    return measured;
-  }
-
-  measureLine(line, axis) {
-    const cards = line.map((node) => this.measureCard(node, axis));
-    return {
-      along: cards.reduce((sum, measured) => sum + measured.along, 0) + GAP[axis] * (line.length - 1),
-      beside: Math.max(...cards.map((measured) => measured.beside)),
-    };
-  }
-
-  placeLine(line, axis, point) {
-    let cursor = { ...point };
-    for (const node of line) {
-      this.placeCard(node, axis, cursor);
-      cursor = { ...cursor, [coordinate(axis)]: cursor[coordinate(axis)] + this.measureCard(node, axis).along + GAP[axis] };
-    }
-  }
-
-  placeCard(node, axis, point) {
-    this.positions.set(node.id, { ...point, ...this.size });
-    const across = turn(axis);
-    let cursor = { ...point, [coordinate(across)]: point[coordinate(across)] + this.size[extent(across)] + GAP[across] };
-    for (const line of node.branches) {
-      this.placeLine(line, across, cursor);
-      cursor = { ...cursor, [coordinate(axis)]: cursor[coordinate(axis)] + this.measureLine(line, across).beside + GAP[axis] * FAN_SPREAD };
-    }
-  }
+/** How many cards other than its ends a route passes through; a bow counts as one. */
+function cardsCrossed(route, from, to, boxes) {
+  if (route.isCurve) return 1;
+  return boxes.filter((box) => box !== from && box !== to && crossesAny(route.points, [box])).length;
 }
 
 /**
@@ -150,18 +151,24 @@ class TreePlacer {
  * `id`) joined by `links` (`{ from, to }`), every card `size` (`{ width, height }`).
  */
 export function layout(boxes, links, size) {
-  const { roots, loose } = buildLines(boxes.map((box) => box.id), links);
+  const ids = boxes.map((box) => box.id).sort(byId);
+  const neighbours = neighbourSets(ids, links);
+  const placer = new GridPlacer(neighbours, size);
+  placer.placeAll(ids.filter((id) => neighbours.get(id).size > 0));
+  const cells = [...placer.cells.values()];
+  const firstColumn = Math.min(0, ...cells.map((cell) => cell.column));
+  const firstRow = Math.min(0, ...cells.map((cell) => cell.row));
+  // Room above the first row for the bows between its cards.
+  const top = MARGIN + GAP[DOWN] * BOW;
   const positions = new Map();
-  const placer = new TreePlacer(size, positions);
-  let top = MARGIN;
-  for (const root of roots) {
-    placer.placeLine(root, ACROSS, { x: MARGIN, y: top });
-    top += placer.measureLine(root, ACROSS).beside + GAP[DOWN];
+  for (const [id, cell] of placer.cells) {
+    positions.set(id, { x: MARGIN + (cell.column - firstColumn) * placer.pitch.x, y: top + (cell.row - firstRow) * placer.pitch.y, ...size });
   }
-  loose.forEach((id, index) => {
+  const looseTop = Math.max(top - GAP[DOWN], ...[...positions.values()].map((box) => box.y + box.height)) + GAP[DOWN];
+  ids.filter((id) => neighbours.get(id).size === 0).forEach((id, index) => {
     const column = index % LOOSE_PER_ROW;
     const row = Math.floor(index / LOOSE_PER_ROW);
-    positions.set(id, { x: MARGIN + column * (size.width + GAP[ACROSS]), y: top + row * (size.height + GAP[DOWN]), ...size });
+    positions.set(id, { x: MARGIN + column * placer.pitch.x, y: looseTop + row * placer.pitch.y, ...size });
   });
   const placed = [...positions.values()];
   return {
@@ -197,26 +204,75 @@ function orthogonal(from, to) {
 const isBetween = (value, a, b) => value > Math.min(a, b) && value < Math.max(a, b);
 
 /**
- * How to draw the link from `from` to `to`, two of the placed `boxes`: a polyline of straight
- * segments `{ points: [x1, y1, ..., xn, yn] }` from edge to edge, with elbows where the cards do
- * not share a row or column. When another card sits between them on their shared row or column,
- * a curve bowing out of the line instead, so it does not run through that card:
- * `{ points: [x1, y1, c1x, c1y, c2x, c2y, x2, y2], isCurve: true }`, a cubic Bézier.
+ * A straight line between the facing edges of two cards: bottom middle to top middle when one sits
+ * above the other, side middle to side middle when they sit side by side. Between two rows it stays
+ * in the gap between them, so it cannot pass through a card of either row.
+ */
+function facingEdges(from, to) {
+  const [a, b] = [centre(from), centre(to)];
+  // Each end leans towards the other card, so links leaving one edge spread out instead of meeting in one point.
+  const port = (box, middle, towards, axis) => {
+    const room = box[extent(axis)] / 2 - PORT_INSET;
+    return middle + Math.max(-room, Math.min(room, (towards - middle) * PORT_LEAN));
+  };
+  if (to.y >= from.y + from.height) return [port(from, a.x, b.x, ACROSS), from.y + from.height, port(to, b.x, a.x, ACROSS), to.y];
+  if (to.y + to.height <= from.y) return [port(from, a.x, b.x, ACROSS), from.y, port(to, b.x, a.x, ACROSS), to.y + to.height];
+  const [y1, y2] = [port(from, a.y, b.y, DOWN), port(to, b.y, a.y, DOWN)];
+  return to.x >= from.x + from.width ? [from.x + from.width, y1, to.x, y2] : [from.x, y1, to.x + to.width, y2];
+}
+
+/** Whether the segment enters `box`, tested by clipping it against the box (Liang-Barsky). */
+function segmentEnters([x1, y1, x2, y2], box) {
+  const [dx, dy] = [x2 - x1, y2 - y1];
+  let [enter, leave] = [0, 1];
+  const sides = [[-dx, x1 - box.x], [dx, box.x + box.width - x1], [-dy, y1 - box.y], [dy, box.y + box.height - y1]];
+  for (const [p, q] of sides) {
+    if (p === 0) {
+      if (q <= 0) return false;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) enter = Math.max(enter, t);
+    else leave = Math.min(leave, t);
+  }
+  return leave - enter > 1e-6;
+}
+
+const crossesAny = (points, boxes) => {
+  for (let index = 0; index + 3 < points.length; index += 2) {
+    if (boxes.some((box) => segmentEnters(points.slice(index, index + 4), box))) return true;
+  }
+  return false;
+};
+
+/** How far a bow over `skipped` cards rises: further for longer bows, so bows of one line do not run together. */
+const bowHeight = (gap, skipped) => Math.min(gap * BOW, BOW_STEP * (skipped + 1));
+
+/**
+ * How to draw the link from `from` to `to`, two of the placed `boxes`. Straight from edge to edge
+ * when that line passes no other card: `{ points: [x1, y1, x2, y2] }`. Between two cards of one row
+ * or column with others between them, a cubic Bézier bowing out of the line, higher the more cards
+ * it passes: `{ points: [x1, y1, c1x, c1y, c2x, c2y, x2, y2], isCurve: true }`. Otherwise a polyline
+ * with elbows, `{ points: [x1, y1, ..., xn, yn] }`.
  */
 export function linkRoute(from, to, boxes) {
   const others = [...boxes].filter((box) => box !== from && box !== to);
-  if (from.y === to.y && others.some((box) => box.y === from.y && isBetween(box.x, from.x, to.x))) {
+  const between = (axis) => others.filter((box) => box[coordinate(turn(axis))] === from[coordinate(turn(axis))]
+    && isBetween(box[coordinate(axis)], from[coordinate(axis)], to[coordinate(axis)])).length;
+  if (from.y === to.y && between(ACROSS) > 0) {
     const x1 = from.x + from.width / 2;
     const x2 = to.x + to.width / 2;
-    const bow = from.y - GAP[DOWN] * BOW;
+    const bow = from.y - bowHeight(GAP[DOWN], between(ACROSS)) * 4 / 3;
     return { points: [x1, from.y, x1, bow, x2, bow, x2, to.y], isCurve: true };
   }
-  if (from.x === to.x && others.some((box) => box.x === from.x && isBetween(box.y, from.y, to.y))) {
+  if (from.x === to.x && between(DOWN) > 0) {
     const y1 = from.y + from.height / 2;
     const y2 = to.y + to.height / 2;
-    const bow = from.x - GAP[ACROSS] * BOW;
+    const bow = from.x - bowHeight(GAP[ACROSS], between(DOWN)) * 4 / 3;
     return { points: [from.x, y1, bow, y1, bow, y2, to.x, y2], isCurve: true };
   }
+  const straight = facingEdges(from, to);
+  if (!crossesAny(straight, others)) return { points: straight, isCurve: false };
   return { points: orthogonal(from, to), isCurve: false };
 }
 

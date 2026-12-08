@@ -20,46 +20,39 @@ function assertApart(positions) {
   }
 }
 
-test("cards that all link to each other share a row", () => {
-  const at = place(["a", "b", "c"], [link("a", "b"), link("b", "c"), link("c", "a")]);
+const cellsApart = (a, b) => Math.max(Math.round(Math.abs(a.x - b.x) / (SIZE.width + 48)), Math.round(Math.abs(a.y - b.y) / (SIZE.height + 72)));
 
-  assert.equal(new Set(["a", "b", "c"].map((id) => at.get(id).y)).size, 1);
-});
-
-test("a card linked to one card of a row starts a column under it", () => {
-  const at = place(["a", "b", "c", "d"], [link("a", "b"), link("b", "c"), link("c", "a"), link("d", "b")]);
-
-  assert.equal(at.get("d").x, at.get("b").x);
-  assert.ok(at.get("d").y > at.get("b").y);
-});
-
-test("each step into a branch turns a corner", () => {
-  // a-b-c is a group; d hangs off b only; e hangs off d only, so it turns back across.
-  const at = place(["a", "b", "c", "d", "e"], [link("a", "b"), link("b", "c"), link("c", "a"), link("b", "d"), link("d", "e")]);
-
-  assert.equal(at.get("e").y, at.get("d").y);
-  assert.ok(at.get("e").x > at.get("d").x);
-});
-
-test("a card linked to both cards of a column stays in that column", () => {
-  const at = place(["a", "b", "c", "d", "e"], [link("a", "b"), link("b", "c"), link("c", "a"), link("b", "d"), link("d", "e"), link("e", "b")]);
-
-  assert.equal(at.get("e").x, at.get("b").x);
-  assert.ok(at.get("e").y > at.get("d").y);
-});
-
-test("a hub's branches that do not link to each other all fan out below it", () => {
-  const at = place(["h", "a", "b", "c"], [link("h", "a"), link("h", "b"), link("c", "h")]);
-
-  assert.equal(new Set(["a", "b", "c"].map((id) => at.get(id).y)).size, 1);
-  assert.ok(at.get("a").y > at.get("h").y);
-  assert.equal(at.get("a").x, at.get("h").x);
-});
-
-test("two cards linked only to each other share a row", () => {
+test("two linked cards sit next to each other", () => {
   const at = place(["a", "b"], [link("a", "b")]);
 
-  assert.equal(at.get("a").y, at.get("b").y);
+  assert.equal(cellsApart(at.get("a"), at.get("b")), 1);
+});
+
+test("a hub's eight cards surround it, each a cell away, with no link through a card", () => {
+  const leaves = ["a", "b", "c", "d", "e", "f", "g", "i"];
+  const links = leaves.map((leaf) => link(leaf, "h"));
+  const at = place(["h", ...leaves], links);
+  const all = [...at.values()];
+
+  for (const leaf of leaves) assert.equal(cellsApart(at.get(leaf), at.get("h")), 1, leaf);
+  for (const leaf of leaves) {
+    const route = linkRoute(at.get(leaf), at.get("h"), all);
+    assert.equal(route.points.length, 4, `${leaf} gets one straight segment`);
+  }
+});
+
+test("a chain stays a chain of neighbours", () => {
+  const at = place(["a", "b", "c", "d"], [link("a", "b"), link("b", "c"), link("c", "d")]);
+
+  for (const [x, y] of [["a", "b"], ["b", "c"], ["c", "d"]]) assert.equal(cellsApart(at.get(x), at.get(y)), 1, `${x}-${y}`);
+});
+
+test("a hub with more links than fit around it still places every card apart", () => {
+  const leaves = Array.from({ length: 60 }, (_, i) => `l${String(i).padStart(2, "0")}`);
+  const { positions } = layout(boxes("hub", ...leaves), leaves.map((leaf) => link("hub", leaf)), SIZE);
+
+  assert.equal(positions.size, 61);
+  assertApart(positions);
 });
 
 test("unlinked cards go in a grid below the linked ones", () => {
@@ -114,23 +107,26 @@ test("a link that would cross a card of its own row bows above the row", () => {
   assert.ok(route.points[3] < 100 && route.points[5] < 100);
 });
 
-test("cards on different rows and columns get an elbow, not a diagonal", () => {
+test("cards on different rows and columns get a straight link between their facing edges", () => {
   const from = { x: 0, y: 0, width: 100, height: 50 };
   const to = { x: 300, y: 150, width: 100, height: 50 };
 
-  assert.deepEqual(linkRoute(from, to, [from, to]), { points: [50, 50, 50, 100, 350, 100, 350, 150], isCurve: false });
+  const [x1, y1, x2, y2] = linkRoute(from, to, [from, to]).points;
+
+  assert.deepEqual([y1, y2], [50, 150]);
+  assert.ok(x1 > 50 && x1 <= 100 && x2 < 350 && x2 >= 300, "each end leans towards the other card");
 });
 
-test("branches of one card sit further apart than cards of one line", () => {
-  // b, a, x is the row; b also has three branches c, d, e that do not link to each other.
-  const links = [link("a", "b"), link("b", "x"), link("x", "a"), link("b", "c"), link("b", "d"), link("b", "e")];
-  const at = place(["a", "b", "c", "d", "e", "x"], links);
-  const branchGap = at.get("d").x - (at.get("c").x + SIZE.width);
-  const lineGap = at.get("x").x - (at.get("a").x + SIZE.width);
+test("a straight link that would run through a card takes elbows instead", () => {
+  const from = { x: 0, y: 0, width: 100, height: 50 };
+  const blocker = { x: 120, y: 60, width: 100, height: 50 };
+  const to = { x: 260, y: 150, width: 100, height: 50 };
 
-  assert.equal(at.get("c").y, at.get("d").y);
-  assert.ok(branchGap > lineGap, `branch gap ${branchGap} should exceed line gap ${lineGap}`);
-});
+  const route = linkRoute(from, to, [from, blocker, to]);
+
+  assert.equal(route.isCurve, false);
+  assert.ok(route.points.length > 4);
+})
 
 test("row neighbours far apart still get a straight link", () => {
   const from = { x: 0, y: 100, ...SIZE };
